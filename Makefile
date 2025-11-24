@@ -1,9 +1,9 @@
 SIM ?= verilator
 TOPLEVEL_LANG ?= verilog
 
-VERILOG_SOURCES += $(PWD)/src/cpu.v
+VERILOG_SOURCES += $(PWD)/src/*.v
 
-COCOTB_TOPLEVEL = cpu
+COCOTB_TOPLEVEL = chip8_top
 
 COCOTB_TEST_MODULES = test_it
 
