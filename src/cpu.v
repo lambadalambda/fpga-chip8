@@ -8,7 +8,7 @@ module cpu (
 );
 
   reg [7:0] V [15:0];
-  reg [11:0] I;
+  reg [11:0] I = 0;
   reg [11:0] PC = 12'h200;
 
   localparam S_FETCH_HI = 2'd0;
@@ -23,6 +23,7 @@ module cpu (
   wire [3:0] op = instr[15:12];
   wire [3:0] x  = instr[11:8];
   wire [7:0] kk = instr[7:0];
+  wire [11:0] nnn = instr[11:0];
 
   reg ram_wait = 0;
 
@@ -39,6 +40,10 @@ module cpu (
         mem_write <= 8'd0;
         state <= S_FETCH_HI;
         ram_wait <= 1;
+        I <= 0;
+        lo <= 0;
+        hi <= 0;
+        instr <= 0;
 
       end else begin
         mem_we <= 0;
@@ -70,6 +75,10 @@ module cpu (
                 if(instr == 16'h00e0) begin
                   screen <= 0;
                 end
+              end
+
+              4'hA: begin
+                I <= nnn;
               end
 
               default: begin

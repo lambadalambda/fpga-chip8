@@ -5,8 +5,12 @@ from cocotb.clock import Clock
 async def reset_and_start(dut):
     cocotb.start_soon(Clock(dut.clk, 2, unit="ns").start())
     dut.reset.value = 1
-    await FallingEdge(dut.clk)
+    await tick(dut, 2)
     dut.reset.value = 0
+
+async def tick(dut, n):
+    for _ in range(n):
+       await FallingEdge(dut.clk)
 
 @cocotb.test()
 async def test_reset(dut):
@@ -23,8 +27,7 @@ async def test_6xnn(dut):
 
     await reset_and_start(dut) 
 
-    for _ in range(10):
-        await FallingEdge(dut.clk)
+    await tick(dut, 10)
 
     v0 = int(dut.u_cpu.V[0].value)
     v1 = int(dut.u_cpu.V[1].value)
@@ -41,7 +44,17 @@ async def test_clear_screen(dut):
 
     await reset_and_start(dut) 
 
-    for _ in range(5):
-        await FallingEdge(dut.clk)
+    await tick(dut, 5)
 
     assert dut.u_cpu.screen.value == 0
+
+@cocotb.test()
+async def test_annn(dut):
+    dut.u_mem.ram[0x200].value = 0xA1
+    dut.u_mem.ram[0x201].value = 0x23
+
+    await reset_and_start(dut)
+
+    await tick(dut, 5)
+
+    assert dut.u_cpu.I.value == 0x123
