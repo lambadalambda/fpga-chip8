@@ -26,6 +26,8 @@ module cpu (
 
   reg ram_wait = 0;
 
+  reg [2047:0] screen;
+
   always @(posedge clk) begin
     if(ram_wait) begin
       ram_wait <= 0;
@@ -62,6 +64,12 @@ module cpu (
             case(op)
               4'h6: begin
                 V[x] <= kk;
+              end
+
+              4'h0: begin
+                if(instr == 16'h00e0) begin
+                  screen <= 0;
+                end
               end
 
               default: begin

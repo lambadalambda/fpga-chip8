@@ -31,3 +31,17 @@ async def test_6xnn(dut):
 
     assert v0 == 0x0A
     assert v1 == 0x0C
+
+@cocotb.test()
+async def test_clear_screen(dut):
+    dut.u_mem.ram[0x200].value = 0x00
+    dut.u_mem.ram[0x201].value = 0xE0
+
+    dut.u_cpu.screen.value = 1
+
+    await reset_and_start(dut) 
+
+    for _ in range(5):
+        await FallingEdge(dut.clk)
+
+    assert dut.u_cpu.screen.value == 0
