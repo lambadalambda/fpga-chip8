@@ -10,6 +10,7 @@ module cpu (
   reg [7:0] V [15:0];
   reg [11:0] I = 0;
   reg [11:0] PC = 12'h200;
+  reg [31:0] display [0:63];
 
   localparam S_FETCH_HI = 2'd0;
   localparam S_FETCH_LO = 2'd1;
@@ -27,7 +28,6 @@ module cpu (
 
   reg ram_wait = 0;
 
-  reg [2047:0] screen;
 
   always @(posedge clk) begin
     if(ram_wait) begin
@@ -73,7 +73,9 @@ module cpu (
 
               4'h0: begin
                 if(instr == 16'h00e0) begin
-                  screen <= 0;
+                  for(integer i = 0; i < 64; i = i + 1) begin
+                    display[i] <= 0;  
+                  end 
                 end
               end
 

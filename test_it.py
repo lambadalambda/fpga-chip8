@@ -10,7 +10,12 @@ async def reset_and_start(dut):
 
 async def tick(dut, n):
     for _ in range(n):
-       await FallingEdge(dut.clk)
+        await FallingEdge(dut.clk)
+
+def read_pixel(dut, x, y):
+    # 64x32 display stored as 64-bit rows; bit 63 is x=0 (MSB), bit 0 is x=63 (LSB).
+    row_val = int(dut.u_cpu.display[y].value)
+    return (row_val >> (63 - x)) & 1
 
 @cocotb.test()
 async def test_reset(dut):
@@ -40,13 +45,17 @@ async def test_clear_screen(dut):
     dut.u_mem.ram[0x200].value = 0x00
     dut.u_mem.ram[0x201].value = 0xE0
 
-    dut.u_cpu.screen.value = 1
+    dut.u_cpu.display[0].value = 1
+    dut.u_cpu.display[1].value = 1
+    dut.u_cpu.display[63].value = 1
 
     await reset_and_start(dut) 
 
     await tick(dut, 5)
 
-    assert dut.u_cpu.screen.value == 0
+    assert dut.u_cpu.display[0].value == 0
+    assert dut.u_cpu.display[1].value == 0
+    assert dut.u_cpu.display[63].value == 0
 
 @cocotb.test()
 async def test_annn(dut):
@@ -58,3 +67,46 @@ async def test_annn(dut):
     await tick(dut, 5)
 
     assert dut.u_cpu.I.value == 0x123
+
+@cocotb.test()
+async def test_dxyn_draw_and_collision(dut):
+    if not hasattr(dut.u_cpu, "display"):
+        raise OSError("display memory not implemented yet")
+
+    ram = dut.u_mem.ram
+
+    # Two DXYN instructions (X=2, Y=3, N=3) back-to-back so we can detect collision on redraw.
+    ram[0x200].value = 0xD2
+    ram[0x201].value = 0x33
+    ram[0x202].value = 0xD2
+    ram[0x203].value = 0x33
+
+    sprite_base = 0x300
+    ram[sprite_base + 0].value = 0b11110000
+    ram[sprite_base + 1].value = 0b01000000
+    ram[sprite_base + 2].value = 0b11110000
+
+    await reset_and_start(dut)
+
+    dut.u_cpu.I.value = sprite_base
+    dut.u_cpu.V[2].value = 5   # VX
+    dut.u_cpu.V[3].value = 10  # VY
+
+    # First draw: expect pixels set, no collision (VF = 0).
+    await tick(dut, 12)
+    assert int(dut.u_cpu.V[15].value) == 0
+
+    expected_on = {
+        (5, 10), (6, 10), (7, 10), (8, 10),
+        (6, 11),
+        (5, 12), (6, 12), (7, 12), (8, 12),
+    }
+    for x in range(5, 10):
+        for y in range(10, 13):
+            assert read_pixel(dut, x, y) == int((x, y) in expected_on)
+
+    # Second draw: same sprite/location, pixels XOR back off and VF is set to 1.
+    await tick(dut, 12)
+    assert int(dut.u_cpu.V[15].value) == 1
+    for coords in expected_on:
+        assert read_pixel(dut, *coords) == 0
