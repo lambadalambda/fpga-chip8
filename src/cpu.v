@@ -1,6 +1,7 @@
 module cpu (
   input clk,
   input reset,
+  input wire [15:0] key_state,
   output reg[11:0] mem_addr,
   input wire[7:0] mem_read,
   output reg mem_we,
@@ -11,7 +12,9 @@ module cpu (
   output reg [4:0] disp_draw_y,
   output reg [7:0] disp_draw_byte,
   input wire disp_draw_collision,
-  input wire [63:0] disp_row_read
+  input wire [63:0] disp_row_read,
+  output reg key_wait,
+  output reg [3:0] key_wait_reg
 );
 
   reg [7:0] V [15:0];
@@ -44,6 +47,9 @@ module cpu (
   reg [7:0] bcd_tens;
   reg [7:0] bcd_ones;
 
+  // Fx0A (wait for key) bookkeeping.
+  reg [3:0] wait_key_x;
+
   localparam S_FETCH_HI = 4'd0;
   localparam S_FETCH_LO = 4'd1;
   localparam S_EXEC     = 4'd2;
@@ -54,6 +60,7 @@ module cpu (
   localparam S_STORE_REGS    = 4'd7;
   localparam S_LOAD_REGS     = 4'd8;
   localparam S_STORE_BCD     = 4'd9;
+  localparam S_WAIT_KEY      = 4'd10;
 
   reg [3:0] state;
 
@@ -84,17 +91,21 @@ module cpu (
         disp_draw_x <= 0;
         disp_draw_y <= 0;
         disp_draw_byte <= 0;
+        key_wait <= 0;
+        key_wait_reg <= 0;
         state <= S_FETCH_HI;
         ram_wait <= 1;
         I <= 0;
         lo <= 0;
         hi <= 0;
         instr <= 0;
+        wait_key_x <= 0;
 
       end else begin
         mem_we <= 0;
         disp_draw_we <= 0;
         disp_clear <= 0;
+        key_wait <= 0;
 
         case(state)
           S_FETCH_HI: begin
@@ -265,16 +276,39 @@ module cpu (
                 ram_wait <= 1;
                 advance_pc = 1'b0;
               end
+
+              4'hE: begin
+                // Ex9E: Skip next instruction if key with the value of Vx is pressed.
+                // ExA1: Skip next instruction if key with the value of Vx is NOT pressed.
+                reg [3:0] key;
+                key = V[x][3:0];
+                if(kk == 8'h9E) begin
+                  if(key_state[key]) begin
+                    pc_next = PC + 4;
+                  end
+                end else if(kk == 8'hA1) begin
+                  if(!key_state[key]) begin
+                    pc_next = PC + 4;
+                  end
+                end
+              end
               
-	              4'hF: begin
-	                if(kk == 8'h1E) begin
-	                  // Fx1E: Add Vx to I.
-	                  I <= I + {4'd0, V[x]};
-	                end else if(kk == 8'h33) begin
-	                  // Fx33: Store BCD of Vx at memory[I], [I+1], [I+2] (I unchanged).
-	                  reg [7:0] vx;
-	                  reg [7:0] hundreds;
-	                  reg [7:0] rem;
+              4'hF: begin
+                if(kk == 8'h0A) begin
+                  // Fx0A: Wait for a key press, store the key index in Vx.
+                  wait_key_x <= x;
+                  key_wait_reg <= x;
+                  pc_after <= pc_next;
+                  state <= S_WAIT_KEY;
+                  advance_pc = 1'b0;
+                end else if(kk == 8'h1E) begin
+                  // Fx1E: Add Vx to I.
+                  I <= I + {4'd0, V[x]};
+                end else if(kk == 8'h33) begin
+                  // Fx33: Store BCD of Vx at memory[I], [I+1], [I+2] (I unchanged).
+                  reg [7:0] vx;
+                  reg [7:0] hundreds;
+                  reg [7:0] rem;
                   reg [7:0] tens;
                   reg [7:0] ones;
 
@@ -413,6 +447,29 @@ module cpu (
               mem_we <= 1;
               bcd_idx <= 2'd3;
             end else begin
+              PC <= pc_after;
+              mem_addr <= pc_after;
+              state <= S_FETCH_HI;
+              ram_wait <= 1;
+            end
+          end
+
+          S_WAIT_KEY: begin
+            key_wait <= 1;
+            if(key_state != 0) begin
+              reg [3:0] key;
+              reg found;
+              integer i;
+              key = 0;
+              found = 0;
+              for(i = 0; i < 16; i = i + 1) begin
+                if(!found && key_state[i]) begin
+                  key = i[3:0];
+                  found = 1;
+                end
+              end
+
+              V[wait_key_x] <= {4'd0, key};
               PC <= pc_after;
               mem_addr <= pc_after;
               state <= S_FETCH_HI;

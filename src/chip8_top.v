@@ -1,6 +1,9 @@
 module chip8_top(
   input clk,
-  input reset
+  input reset,
+  input [15:0] key_state,
+  output key_wait,
+  output [3:0] key_wait_reg
 );
 
   wire [11:0] mem_addr;
@@ -18,6 +21,7 @@ module chip8_top(
   cpu u_cpu(
     .clk(clk),
     .reset(reset),
+    .key_state(key_state),
     .mem_read(mem_read),
     .mem_addr(mem_addr),
     .mem_we(mem_we),
@@ -28,7 +32,9 @@ module chip8_top(
     .disp_draw_y(disp_draw_y),
     .disp_draw_byte(disp_draw_byte),
     .disp_draw_collision(disp_draw_collision),
-    .disp_row_read(disp_row_read)
+    .disp_row_read(disp_row_read),
+    .key_wait(key_wait),
+    .key_wait_reg(key_wait_reg)
   );
 
   chip8_memory u_mem (

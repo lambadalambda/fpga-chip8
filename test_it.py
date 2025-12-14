@@ -4,6 +4,8 @@ from cocotb.clock import Clock
 
 async def reset_and_start(dut):
     cocotb.start_soon(Clock(dut.clk, 2, unit="ns").start())
+    if hasattr(dut, "key_state"):
+        dut.key_state.value = 0
     dut.reset.value = 1
     await tick(dut, 2)
     dut.reset.value = 0
@@ -449,6 +451,122 @@ async def test_fx1e_add_i_vx_wraps(dut):
     assert int(dut.u_cpu.I.value) == 0x001
     assert int(dut.u_cpu.V[0].value) == 2
     assert int(dut.u_cpu.V[15].value) == 0xAA
+
+
+@cocotb.test()
+async def test_ex9e_skp_skips_when_pressed(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0xE19E)  # SKP V1
+    write_opcode(ram, 0x202, 0x6001)  # V0 = 1
+    write_opcode(ram, 0x204, 0x1208)  # jump to 0x208
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[0].value = 0
+    dut.u_cpu.V[1].value = 0x0A
+    dut.key_state.value = 1 << 0x0A
+
+    await run_until_pc(dut, 0x208)
+
+    assert int(dut.u_cpu.V[0].value) == 0
+
+
+@cocotb.test()
+async def test_ex9e_skp_no_skip_when_not_pressed(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0xE19E)  # SKP V1
+    write_opcode(ram, 0x202, 0x6001)  # V0 = 1
+    write_opcode(ram, 0x204, 0x1208)  # jump to 0x208
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[0].value = 0
+    dut.u_cpu.V[1].value = 0x0A
+    dut.key_state.value = 0
+
+    await run_until_pc(dut, 0x208)
+
+    assert int(dut.u_cpu.V[0].value) == 1
+
+
+@cocotb.test()
+async def test_exa1_sknp_skips_when_not_pressed(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0xE1A1)  # SKNP V1
+    write_opcode(ram, 0x202, 0x6001)  # V0 = 1
+    write_opcode(ram, 0x204, 0x1208)  # jump to 0x208
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[0].value = 0
+    dut.u_cpu.V[1].value = 0x0A
+    dut.key_state.value = 0
+
+    await run_until_pc(dut, 0x208)
+
+    assert int(dut.u_cpu.V[0].value) == 0
+
+
+@cocotb.test()
+async def test_exa1_sknp_no_skip_when_pressed(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0xE1A1)  # SKNP V1
+    write_opcode(ram, 0x202, 0x6001)  # V0 = 1
+    write_opcode(ram, 0x204, 0x1208)  # jump to 0x208
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[0].value = 0
+    dut.u_cpu.V[1].value = 0x0A
+    dut.key_state.value = 1 << 0x0A
+
+    await run_until_pc(dut, 0x208)
+
+    assert int(dut.u_cpu.V[0].value) == 1
+
+
+@cocotb.test()
+async def test_fx0a_wait_stores_key_in_vx(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0xF10A)  # V1 = key
+    write_opcode(ram, 0x202, 0x6001)  # V0 = 1 (should not execute while waiting)
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[0].value = 0
+    dut.u_cpu.V[1].value = 0xFF
+    dut.u_cpu.V[15].value = 0xAA
+    dut.key_state.value = 0
+
+    await tick(dut, 20)
+    assert int(dut.u_cpu.PC.value) == 0x200
+    assert int(dut.u_cpu.V[1].value) == 0xFF
+
+    dut.key_state.value = 1 << 0x0B
+    await tick(dut, 1)
+    dut.key_state.value = 0
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.V[1].value) == 0x0B
+    assert int(dut.u_cpu.V[15].value) == 0xAA
+
+
+@cocotb.test()
+async def test_fx0a_wait_stores_key_in_vf(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0xFF0A)  # VF = key
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[15].value = 0xAA
+    dut.key_state.value = 0
+
+    await tick(dut, 20)
+    assert int(dut.u_cpu.PC.value) == 0x200
+    assert int(dut.u_cpu.V[15].value) == 0xAA
+
+    dut.key_state.value = 1 << 0x04
+    await tick(dut, 1)
+    dut.key_state.value = 0
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.V[15].value) == 0x04
 
 
 @cocotb.test()
