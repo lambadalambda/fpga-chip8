@@ -14,7 +14,7 @@ COCOTB_TEST_MODULES = test_it
 test: results.xml
 
 results.xml:
-	$(MAKE) -f $(COCOTB_MK) results.xml \
+	$(MAKE) -B -f $(COCOTB_MK) results.xml \
 		SIM=$(SIM) TOPLEVEL_LANG=$(TOPLEVEL_LANG) \
 		VERILOG_SOURCES="$(VERILOG_SOURCES)" \
 		COCOTB_TOPLEVEL=$(COCOTB_TOPLEVEL) \
