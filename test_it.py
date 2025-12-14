@@ -380,3 +380,19 @@ async def test_00ee_return(dut):
     assert int(dut.u_cpu.V[1].value) == 0x02
     assert int(dut.u_cpu.V[2].value) == 0x03
     assert int(dut.u_cpu.SP.value) == 0
+
+@cocotb.test()
+async def test_8xy0_ld_vx_vy(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x8120)  # V1 = V2
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[1].value = 0x12
+    dut.u_cpu.V[2].value = 0x34
+    dut.u_cpu.V[15].value = 0xAA
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.V[1].value) == 0x34
+    assert int(dut.u_cpu.V[2].value) == 0x34
+    assert int(dut.u_cpu.V[15].value) == 0xAA

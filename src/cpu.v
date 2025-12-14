@@ -154,6 +154,18 @@ module cpu (
                 V[x] <= V[x] + kk;
               end
 
+              4'h8: begin
+                case(instr[3:0])
+                  4'h0: begin
+                    // 8xy0: Set Vx = Vy.
+                    V[x] <= V[y];
+                  end
+
+                  default: begin
+                  end
+                endcase
+              end
+
               4'h9: begin
                 // 9xy0: Skip next instruction if Vx != Vy.
                 if(instr[3:0] == 4'h0) begin
