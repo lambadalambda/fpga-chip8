@@ -28,15 +28,21 @@ module cpu (
   reg draw_collision;
   reg [11:0] pc_after;
 
-  localparam S_FETCH_HI = 3'd0;
-  localparam S_FETCH_LO = 3'd1;
-  localparam S_EXEC     = 3'd2;
-  localparam S_DRAW_FETCH    = 3'd3;
-  localparam S_DRAW_APPLY    = 3'd4;
-  localparam S_DRAW_WAIT     = 3'd5;
-  localparam S_DRAW_CAPTURE  = 3'd6;
+  // Fx55 (store V0..Vx) bookkeeping.
+  reg [11:0] store_base;
+  reg [4:0] store_x;
+  reg [4:0] store_idx;
 
-  reg [2:0] state;
+  localparam S_FETCH_HI = 4'd0;
+  localparam S_FETCH_LO = 4'd1;
+  localparam S_EXEC     = 4'd2;
+  localparam S_DRAW_FETCH    = 4'd3;
+  localparam S_DRAW_APPLY    = 4'd4;
+  localparam S_DRAW_WAIT     = 4'd5;
+  localparam S_DRAW_CAPTURE  = 4'd6;
+  localparam S_STORE_REGS    = 4'd7;
+
+  reg [3:0] state;
 
   reg [15:0] instr;
   reg [7:0] lo, hi;
@@ -173,6 +179,23 @@ module cpu (
                 ram_wait <= 1;
                 advance_pc = 1'b0;
               end
+              
+              4'hF: begin
+                if(kk == 8'h55) begin
+                  // Fx55: Store V0..Vx to memory starting at I (I increments by x+1).
+                  store_base <= I;
+                  store_x <= {1'b0, x};
+                  store_idx <= 5'd1;
+                  pc_after <= pc_next;
+
+                  mem_addr <= I;
+                  mem_write <= V[0];
+                  mem_we <= 1;
+
+                  state <= S_STORE_REGS;
+                  advance_pc = 1'b0;
+                end
+              end
 
               default: begin
               end
@@ -219,6 +242,22 @@ module cpu (
 
           S_DRAW_FETCH: begin
             state <= S_DRAW_APPLY;
+          end
+          
+          S_STORE_REGS: begin
+            if(store_idx <= store_x) begin
+              mem_addr <= store_base + {7'd0, store_idx};
+              mem_write <= V[store_idx[3:0]];
+              mem_we <= 1;
+              store_idx <= store_idx + 1;
+            end else begin
+              mem_we <= 0;
+              I <= store_base + {7'd0, store_x} + 12'd1;
+              PC <= pc_after;
+              mem_addr <= pc_after;
+              state <= S_FETCH_HI;
+              ram_wait <= 1;
+            end
           end
 
           default: begin

@@ -312,3 +312,27 @@ async def test_2nnn_call_pushes_return_address(dut):
     assert int(dut.u_cpu.V[2].value) == 0x02
     assert int(dut.u_cpu.SP.value) == 1
     assert int(dut.u_cpu.stack[0].value) == 0x202
+
+@cocotb.test()
+async def test_fx55_store_v0_to_vx(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0xF255)  # [I]..[I+2] = V0..V2
+
+    base = 0x300
+    for i in range(3):
+        ram[base + i].value = 0
+
+    await reset_and_start(dut)
+    dut.u_cpu.I.value = base
+    dut.u_cpu.V[0].value = 0x12
+    dut.u_cpu.V[1].value = 0x34
+    dut.u_cpu.V[2].value = 0x56
+    dut.u_cpu.V[15].value = 0xAA
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(ram[base + 0].value) == 0x12
+    assert int(ram[base + 1].value) == 0x34
+    assert int(ram[base + 2].value) == 0x56
+    assert int(dut.u_cpu.I.value) == base + 3
+    assert int(dut.u_cpu.V[15].value) == 0xAA
