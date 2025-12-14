@@ -25,6 +25,33 @@ struct SimOpts {
   uint64_t cycles = 2000;
 };
 
+static int chip8_key_from_sdl(SDL_Keycode key) {
+  // Common CHIP-8 keypad layout mapping:
+  // 1 2 3 C        -> 1 2 3 4
+  // 4 5 6 D        -> Q W E R
+  // 7 8 9 E        -> A S D F
+  // A 0 B F        -> Z X C V
+  switch (key) {
+    case SDLK_1: return 0x1;
+    case SDLK_2: return 0x2;
+    case SDLK_3: return 0x3;
+    case SDLK_4: return 0xC;
+    case SDLK_q: return 0x4;
+    case SDLK_w: return 0x5;
+    case SDLK_e: return 0x6;
+    case SDLK_r: return 0xD;
+    case SDLK_a: return 0x7;
+    case SDLK_s: return 0x8;
+    case SDLK_d: return 0x9;
+    case SDLK_f: return 0xE;
+    case SDLK_z: return 0xA;
+    case SDLK_x: return 0x0;
+    case SDLK_c: return 0xB;
+    case SDLK_v: return 0xF;
+    default: return -1;
+  }
+}
+
 static bool is_number(const std::string& s) {
   if (s.empty()) return false;
   for (char c : s) {
@@ -93,13 +120,50 @@ static void render(Vtop* top, SDL_Renderer* renderer, SDL_Texture* tex) {
   SDL_RenderPresent(renderer);
 }
 
-static bool poll_quit() {
+static bool poll_events(uint16_t* key_state) {
   SDL_Event e;
   while (SDL_PollEvent(&e)) {
     if (e.type == SDL_QUIT) return true;
     if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE) return true;
+    if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
+      int k = chip8_key_from_sdl(e.key.keysym.sym);
+      if (k >= 0) {
+        if (e.type == SDL_KEYDOWN) {
+          *key_state |= static_cast<uint16_t>(1u << k);
+        } else {
+          *key_state &= static_cast<uint16_t>(~(1u << k));
+        }
+      }
+    }
   }
   return false;
+}
+
+static int parse_hex_key(const std::string& line) {
+  size_t start = line.find_first_not_of(" \t\r\n");
+  if (start == std::string::npos) return -1;
+  size_t end = line.find_last_not_of(" \t\r\n");
+  std::string s = line.substr(start, end - start + 1);
+  if (s.rfind("0x", 0) == 0 || s.rfind("0X", 0) == 0) s = s.substr(2);
+  if (s.size() != 1) return -1;
+  char c = s[0];
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+  if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+  return -1;
+}
+
+static int prompt_key(uint8_t reg) {
+  while (true) {
+    std::cout << "Fx0A waiting (store into V" << std::hex << static_cast<int>(reg)
+              << std::dec << "). Enter key [0-F] (or 'q' to quit): ";
+    std::string line;
+    if (!std::getline(std::cin, line)) return -1;
+    if (line == "q" || line == "Q" || line == "quit") return -1;
+    int k = parse_hex_key(line);
+    if (k >= 0) return k;
+    std::cout << "Invalid key. Expected a single hex digit 0-F.\n";
+  }
 }
 
 int main(int argc, char** argv) {
@@ -138,6 +202,7 @@ int main(int argc, char** argv) {
   Vtop top;
   top.clk = 0;
   top.reset = 1;
+  top.key_state = 0;
   load_rom(&top, opts.rom_path);
 
   // Reset for a few cycles.
@@ -146,11 +211,29 @@ int main(int argc, char** argv) {
 
   bool quit = false;
   uint64_t batch = opts.cycles;
+  uint16_t key_state = 0;
 
   while (!quit) {
     for (uint64_t i = 0; i < batch && !quit; ++i) {
+      quit = poll_events(&key_state);
+      if (quit) break;
+
+      if (top.key_wait) {
+        render(&top, renderer, tex);
+        int k = prompt_key(static_cast<uint8_t>(top.key_wait_reg));
+        if (k < 0) {
+          quit = true;
+          break;
+        }
+        uint16_t prev_keys = key_state;
+        top.key_state = static_cast<uint16_t>(1u << k);
+        tick(&top);
+        top.key_state = prev_keys;
+        continue;
+      }
+
+      top.key_state = key_state;
       tick(&top);
-      quit = poll_quit();
     }
 
     render(&top, renderer, tex);
