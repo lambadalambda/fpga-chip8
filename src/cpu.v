@@ -166,6 +166,12 @@ module cpu (
               4'h0: begin
                 if(instr == 16'h00e0) begin
                   disp_clear <= 1;
+                end else if(instr == 16'h00ee) begin
+                  // 00EE: Return from subroutine.
+                  if(SP != 0) begin
+                    SP <= SP - 1;
+                    pc_next = stack[SP - 1];
+                  end
                 end
               end
 
