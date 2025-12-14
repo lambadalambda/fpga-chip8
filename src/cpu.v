@@ -127,6 +127,15 @@ module cpu (
                 V[x] <= V[x] + kk;
               end
 
+              4'h9: begin
+                // 9xy0: Skip next instruction if Vx != Vy.
+                if(instr[3:0] == 4'h0) begin
+                  if(V[x] != V[y]) begin
+                    pc_next = PC + 4;
+                  end
+                end
+              end
+
               4'h0: begin
                 if(instr == 16'h00e0) begin
                   disp_clear <= 1;

@@ -246,3 +246,35 @@ async def test_7xnn_add_wraparound(dut):
     assert int(dut.u_cpu.V[1].value) == 0x03
     assert int(dut.u_cpu.V[15].value) == 0xAA
     assert int(dut.u_cpu.V[2].value) == 0x01
+
+@cocotb.test()
+async def test_9xy0_skip_if_not_equal(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x6111)  # V1 = 0x11
+    write_opcode(ram, 0x202, 0x620A)  # V2 = 0x0A
+    write_opcode(ram, 0x204, 0x630B)  # V3 = 0x0B
+    write_opcode(ram, 0x206, 0x9230)  # skip if V2 != V3
+    write_opcode(ram, 0x208, 0x61FF)  # V1 = 0xFF (should be skipped)
+    write_opcode(ram, 0x20A, 0x6401)  # V4 = 0x01
+
+    await reset_and_start(dut)
+    await run_until_pc(dut, 0x20C)
+
+    assert int(dut.u_cpu.V[1].value) == 0x11
+    assert int(dut.u_cpu.V[4].value) == 0x01
+
+@cocotb.test()
+async def test_9xy0_no_skip_if_equal(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x6111)  # V1 = 0x11
+    write_opcode(ram, 0x202, 0x620A)  # V2 = 0x0A
+    write_opcode(ram, 0x204, 0x630A)  # V3 = 0x0A
+    write_opcode(ram, 0x206, 0x9230)  # do not skip (V2 == V3)
+    write_opcode(ram, 0x208, 0x61FF)  # V1 = 0xFF
+    write_opcode(ram, 0x20A, 0x6401)  # V4 = 0x01
+
+    await reset_and_start(dut)
+    await run_until_pc(dut, 0x20C)
+
+    assert int(dut.u_cpu.V[1].value) == 0xFF
+    assert int(dut.u_cpu.V[4].value) == 0x01
