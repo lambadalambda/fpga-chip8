@@ -278,3 +278,17 @@ async def test_9xy0_no_skip_if_equal(dut):
 
     assert int(dut.u_cpu.V[1].value) == 0xFF
     assert int(dut.u_cpu.V[4].value) == 0x01
+
+@cocotb.test()
+async def test_1nnn_jump(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x6101)  # V1 = 0x01
+    write_opcode(ram, 0x202, 0x1208)  # jump to 0x208
+    write_opcode(ram, 0x204, 0x61FF)  # V1 = 0xFF (should be skipped)
+    write_opcode(ram, 0x208, 0x6201)  # V2 = 0x01
+
+    await reset_and_start(dut)
+    await run_until_pc(dut, 0x20A)
+
+    assert int(dut.u_cpu.V[1].value) == 0x01
+    assert int(dut.u_cpu.V[2].value) == 0x01

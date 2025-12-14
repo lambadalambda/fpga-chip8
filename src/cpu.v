@@ -95,6 +95,11 @@ module cpu (
             advance_pc = 1'b1;
 
             case(op)
+              4'h1: begin
+                // 1nnn: Jump to address nnn.
+                pc_next = nnn;
+              end
+
               4'h3: begin
                 // 3xnn: Skip next instruction if Vx == kk.
                 if(V[x] == kk) begin
