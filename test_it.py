@@ -216,3 +216,33 @@ async def test_5xy0_no_skip_if_not_equal(dut):
 
     assert int(dut.u_cpu.V[1].value) == 0xFF
     assert int(dut.u_cpu.V[4].value) == 0x01
+
+@cocotb.test()
+async def test_7xnn_add_immediate(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x6FAA)  # VF = 0xAA (should be unchanged)
+    write_opcode(ram, 0x202, 0x6105)  # V1 = 0x05
+    write_opcode(ram, 0x204, 0x7103)  # V1 += 0x03
+    write_opcode(ram, 0x206, 0x6201)  # V2 = 0x01
+
+    await reset_and_start(dut)
+    await run_until_pc(dut, 0x208)
+
+    assert int(dut.u_cpu.V[1].value) == 0x08
+    assert int(dut.u_cpu.V[15].value) == 0xAA
+    assert int(dut.u_cpu.V[2].value) == 0x01
+
+@cocotb.test()
+async def test_7xnn_add_wraparound(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x6FAA)  # VF = 0xAA (should be unchanged)
+    write_opcode(ram, 0x202, 0x61FE)  # V1 = 0xFE
+    write_opcode(ram, 0x204, 0x7105)  # V1 += 0x05 (wraps to 0x03)
+    write_opcode(ram, 0x206, 0x6201)  # V2 = 0x01
+
+    await reset_and_start(dut)
+    await run_until_pc(dut, 0x208)
+
+    assert int(dut.u_cpu.V[1].value) == 0x03
+    assert int(dut.u_cpu.V[15].value) == 0xAA
+    assert int(dut.u_cpu.V[2].value) == 0x01

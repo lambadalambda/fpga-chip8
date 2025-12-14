@@ -122,6 +122,11 @@ module cpu (
                 V[x] <= kk;
               end
 
+              4'h7: begin
+                // 7xnn: Add kk to Vx (no carry flag).
+                V[x] <= V[x] + kk;
+              end
+
               4'h0: begin
                 if(instr == 16'h00e0) begin
                   disp_clear <= 1;
