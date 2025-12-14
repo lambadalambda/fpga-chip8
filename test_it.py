@@ -12,6 +12,13 @@ async def tick(dut, n):
     for _ in range(n):
         await FallingEdge(dut.clk)
 
+async def run_until_pc(dut, pc, max_ticks=500):
+    for _ in range(max_ticks):
+        if int(dut.u_cpu.PC.value) == pc:
+            return
+        await tick(dut, 1)
+    raise TimeoutError(f"PC did not reach 0x{pc:03X} within {max_ticks} ticks")
+
 def read_pixel(dut, x, y):
     # 64x32 display stored as 64-bit rows; bit 63 is x=0 (MSB), bit 0 is x=63 (LSB).
     row_val = int(dut.u_cpu.display[y].value)
@@ -93,7 +100,7 @@ async def test_dxyn_draw_and_collision(dut):
     dut.u_cpu.V[3].value = 10  # VY
 
     # First draw: expect pixels set, no collision (VF = 0).
-    await tick(dut, 12)
+    await run_until_pc(dut, 0x202)
     assert int(dut.u_cpu.V[15].value) == 0
 
     expected_on = {
@@ -106,7 +113,7 @@ async def test_dxyn_draw_and_collision(dut):
             assert read_pixel(dut, x, y) == int((x, y) in expected_on)
 
     # Second draw: same sprite/location, pixels XOR back off and VF is set to 1.
-    await tick(dut, 12)
+    await run_until_pc(dut, 0x204)
     assert int(dut.u_cpu.V[15].value) == 1
     for coords in expected_on:
         assert read_pixel(dut, *coords) == 0
