@@ -161,6 +161,21 @@ module cpu (
                     V[x] <= V[y];
                   end
 
+                  4'h1: begin
+                    // 8xy1: Set Vx = Vx OR Vy.
+                    V[x] <= V[x] | V[y];
+                  end
+
+                  4'h2: begin
+                    // 8xy2: Set Vx = Vx AND Vy.
+                    V[x] <= V[x] & V[y];
+                  end
+
+                  4'h3: begin
+                    // 8xy3: Set Vx = Vx XOR Vy.
+                    V[x] <= V[x] ^ V[y];
+                  end
+
                   default: begin
                   end
                 endcase

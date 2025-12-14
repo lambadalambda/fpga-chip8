@@ -396,3 +396,51 @@ async def test_8xy0_ld_vx_vy(dut):
     assert int(dut.u_cpu.V[1].value) == 0x34
     assert int(dut.u_cpu.V[2].value) == 0x34
     assert int(dut.u_cpu.V[15].value) == 0xAA
+
+@cocotb.test()
+async def test_8xy1_or_vx_vy(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x8121)  # V1 |= V2
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[1].value = 0x0A
+    dut.u_cpu.V[2].value = 0x0C
+    dut.u_cpu.V[15].value = 0xAA
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.V[1].value) == 0x0E
+    assert int(dut.u_cpu.V[2].value) == 0x0C
+    assert int(dut.u_cpu.V[15].value) == 0xAA
+
+@cocotb.test()
+async def test_8xy2_and_vx_vy(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x8122)  # V1 &= V2
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[1].value = 0x0A
+    dut.u_cpu.V[2].value = 0x0C
+    dut.u_cpu.V[15].value = 0xAA
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.V[1].value) == 0x08
+    assert int(dut.u_cpu.V[2].value) == 0x0C
+    assert int(dut.u_cpu.V[15].value) == 0xAA
+
+@cocotb.test()
+async def test_8xy3_xor_vx_vy(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x8123)  # V1 ^= V2
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[1].value = 0x0A
+    dut.u_cpu.V[2].value = 0x0C
+    dut.u_cpu.V[15].value = 0xAA
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.V[1].value) == 0x06
+    assert int(dut.u_cpu.V[2].value) == 0x0C
+    assert int(dut.u_cpu.V[15].value) == 0xAA
