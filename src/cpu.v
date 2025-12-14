@@ -38,6 +38,12 @@ module cpu (
   reg [4:0] load_x;
   reg [4:0] load_idx;
 
+  // Fx33 (BCD store) bookkeeping.
+  reg [11:0] bcd_base;
+  reg [1:0] bcd_idx;
+  reg [7:0] bcd_tens;
+  reg [7:0] bcd_ones;
+
   localparam S_FETCH_HI = 4'd0;
   localparam S_FETCH_LO = 4'd1;
   localparam S_EXEC     = 4'd2;
@@ -47,6 +53,7 @@ module cpu (
   localparam S_DRAW_CAPTURE  = 4'd6;
   localparam S_STORE_REGS    = 4'd7;
   localparam S_LOAD_REGS     = 4'd8;
+  localparam S_STORE_BCD     = 4'd9;
 
   reg [3:0] state;
 
@@ -260,7 +267,33 @@ module cpu (
               end
               
               4'hF: begin
-                if(kk == 8'h55) begin
+                if(kk == 8'h33) begin
+                  // Fx33: Store BCD of Vx at memory[I], [I+1], [I+2] (I unchanged).
+                  reg [7:0] vx;
+                  reg [7:0] hundreds;
+                  reg [7:0] rem;
+                  reg [7:0] tens;
+                  reg [7:0] ones;
+
+                  vx = V[x];
+                  hundreds = vx / 8'd100;
+                  rem = vx % 8'd100;
+                  tens = rem / 8'd10;
+                  ones = rem % 8'd10;
+
+                  bcd_base <= I;
+                  bcd_idx <= 2'd1;
+                  bcd_tens <= tens;
+                  bcd_ones <= ones;
+                  pc_after <= pc_next;
+
+                  mem_addr <= I;
+                  mem_write <= hundreds;
+                  mem_we <= 1;
+
+                  state <= S_STORE_BCD;
+                  advance_pc = 1'b0;
+                end else if(kk == 8'h55) begin
                   // Fx55: Store V0..Vx to memory starting at I (I increments by x+1).
                   store_base <= I;
                   store_x <= {1'b0, x};
@@ -358,6 +391,25 @@ module cpu (
               ram_wait <= 1;
             end else begin
               I <= load_base + {7'd0, load_x} + 12'd1;
+              PC <= pc_after;
+              mem_addr <= pc_after;
+              state <= S_FETCH_HI;
+              ram_wait <= 1;
+            end
+          end
+
+          S_STORE_BCD: begin
+            if(bcd_idx == 2'd1) begin
+              mem_addr <= bcd_base + 12'd1;
+              mem_write <= bcd_tens;
+              mem_we <= 1;
+              bcd_idx <= 2'd2;
+            end else if(bcd_idx == 2'd2) begin
+              mem_addr <= bcd_base + 12'd2;
+              mem_write <= bcd_ones;
+              mem_we <= 1;
+              bcd_idx <= 2'd3;
+            end else begin
               PC <= pc_after;
               mem_addr <= pc_after;
               state <= S_FETCH_HI;

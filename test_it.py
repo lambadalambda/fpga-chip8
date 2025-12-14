@@ -364,6 +364,59 @@ async def test_fx65_load_v0_to_vx(dut):
     assert int(dut.u_cpu.I.value) == base + 3
     assert int(dut.u_cpu.V[15].value) == 0xAA
 
+
+@cocotb.test()
+async def test_fx33_store_bcd_123(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0xF133)  # BCD(V1) -> [I], [I+1], [I+2]
+
+    base = 0x300
+    ram[base + 0].value = 0xFF
+    ram[base + 1].value = 0xFF
+    ram[base + 2].value = 0xFF
+    ram[base + 3].value = 0x77
+
+    await reset_and_start(dut)
+    dut.u_cpu.I.value = base
+    dut.u_cpu.V[1].value = 123
+    dut.u_cpu.V[15].value = 0xAA
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(ram[base + 0].value) == 1
+    assert int(ram[base + 1].value) == 2
+    assert int(ram[base + 2].value) == 3
+    assert int(ram[base + 3].value) == 0x77
+    assert int(dut.u_cpu.I.value) == base
+    assert int(dut.u_cpu.V[15].value) == 0xAA
+
+
+@cocotb.test()
+async def test_fx33_store_bcd_255(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0xF033)  # BCD(V0) -> [I], [I+1], [I+2]
+
+    base = 0x300
+    ram[base + 0].value = 0xFF
+    ram[base + 1].value = 0xFF
+    ram[base + 2].value = 0xFF
+    ram[base + 3].value = 0x77
+
+    await reset_and_start(dut)
+    dut.u_cpu.I.value = base
+    dut.u_cpu.V[0].value = 255
+    dut.u_cpu.V[15].value = 0xAA
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(ram[base + 0].value) == 2
+    assert int(ram[base + 1].value) == 5
+    assert int(ram[base + 2].value) == 5
+    assert int(ram[base + 3].value) == 0x77
+    assert int(dut.u_cpu.I.value) == base
+    assert int(dut.u_cpu.V[15].value) == 0xAA
+
+
 @cocotb.test()
 async def test_00ee_return(dut):
     ram = dut.u_mem.ram
