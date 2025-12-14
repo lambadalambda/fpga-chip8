@@ -418,6 +418,40 @@ async def test_fx33_store_bcd_255(dut):
 
 
 @cocotb.test()
+async def test_fx1e_add_i_vx(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0xF11E)  # I += V1
+
+    await reset_and_start(dut)
+    dut.u_cpu.I.value = 0x300
+    dut.u_cpu.V[1].value = 0x10
+    dut.u_cpu.V[15].value = 0xAA
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.I.value) == 0x310
+    assert int(dut.u_cpu.V[1].value) == 0x10
+    assert int(dut.u_cpu.V[15].value) == 0xAA
+
+
+@cocotb.test()
+async def test_fx1e_add_i_vx_wraps(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0xF01E)  # I += V0
+
+    await reset_and_start(dut)
+    dut.u_cpu.I.value = 0xFFF
+    dut.u_cpu.V[0].value = 2
+    dut.u_cpu.V[15].value = 0xAA
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.I.value) == 0x001
+    assert int(dut.u_cpu.V[0].value) == 2
+    assert int(dut.u_cpu.V[15].value) == 0xAA
+
+
+@cocotb.test()
 async def test_00ee_return(dut):
     ram = dut.u_mem.ram
     write_opcode(ram, 0x200, 0x2210)  # call 0x210

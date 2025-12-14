@@ -266,12 +266,15 @@ module cpu (
                 advance_pc = 1'b0;
               end
               
-              4'hF: begin
-                if(kk == 8'h33) begin
-                  // Fx33: Store BCD of Vx at memory[I], [I+1], [I+2] (I unchanged).
-                  reg [7:0] vx;
-                  reg [7:0] hundreds;
-                  reg [7:0] rem;
+	              4'hF: begin
+	                if(kk == 8'h1E) begin
+	                  // Fx1E: Add Vx to I.
+	                  I <= I + {4'd0, V[x]};
+	                end else if(kk == 8'h33) begin
+	                  // Fx33: Store BCD of Vx at memory[I], [I+1], [I+2] (I unchanged).
+	                  reg [7:0] vx;
+	                  reg [7:0] hundreds;
+	                  reg [7:0] rem;
                   reg [7:0] tens;
                   reg [7:0] ones;
 
