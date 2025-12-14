@@ -4,13 +4,19 @@ module cpu (
   output reg[11:0] mem_addr,
   input wire[7:0] mem_read,
   output reg mem_we,
-  output reg [7:0] mem_write
+  output reg [7:0] mem_write,
+  output reg disp_clear,
+  output reg disp_draw_we,
+  output reg [5:0] disp_draw_x,
+  output reg [4:0] disp_draw_y,
+  output reg [7:0] disp_draw_byte,
+  input wire disp_draw_collision,
+  input wire [63:0] disp_row_read
 );
 
   reg [7:0] V [15:0];
   reg [11:0] I = 0;
   reg [11:0] PC = 12'h200;
-  reg [63:0] display [0:31];
 
   // Draw bookkeeping
   reg [5:0] draw_x;
@@ -20,12 +26,15 @@ module cpu (
   reg draw_collision;
   reg [11:0] pc_after;
 
-  localparam S_FETCH_HI = 2'd0;
-  localparam S_FETCH_LO = 2'd1;
-  localparam S_EXEC     = 2'd2;
-  localparam S_DRAW     = 2'd3;
+  localparam S_FETCH_HI = 3'd0;
+  localparam S_FETCH_LO = 3'd1;
+  localparam S_EXEC     = 3'd2;
+  localparam S_DRAW_FETCH    = 3'd3;
+  localparam S_DRAW_APPLY    = 3'd4;
+  localparam S_DRAW_WAIT     = 3'd5;
+  localparam S_DRAW_CAPTURE  = 3'd6;
 
-  reg [1:0] state;
+  reg [2:0] state;
 
   reg [15:0] instr;
   reg [7:0] lo, hi;
@@ -47,6 +56,11 @@ module cpu (
         mem_addr <= 12'h200;
         mem_we <= 0;
         mem_write <= 8'd0;
+        disp_clear <= 1;
+        disp_draw_we <= 0;
+        disp_draw_x <= 0;
+        disp_draw_y <= 0;
+        disp_draw_byte <= 0;
         state <= S_FETCH_HI;
         ram_wait <= 1;
         I <= 0;
@@ -56,6 +70,8 @@ module cpu (
 
       end else begin
         mem_we <= 0;
+        disp_draw_we <= 0;
+        disp_clear <= 0;
 
         case(state)
           S_FETCH_HI: begin
@@ -84,9 +100,7 @@ module cpu (
 
               4'h0: begin
                 if(instr == 16'h00e0) begin
-                  for(integer i = 0; i < 64; i = i + 1) begin
-                    display[i] <= 0;  
-                  end 
+                  disp_clear <= 1;
                 end
               end
 
@@ -101,9 +115,8 @@ module cpu (
                 draw_row <= 0;
                 draw_collision <= 0;
                 pc_after <= pc_next;
-
                 mem_addr <= I;
-                state <= S_DRAW;
+                state <= S_DRAW_FETCH;
                 ram_wait <= 1;
                 advance_pc = 1'b0;
               end
@@ -120,47 +133,39 @@ module cpu (
             end
           end
 
-          S_DRAW: begin
-            reg [63:0] row_val;
-            reg [63:0] mask;
-            reg [5:0] x_eff;
-            reg [5:0] bit_pos;
-            reg [6:0] x_sum;
-            reg [6:0] b_bits;
-            integer b;
+          S_DRAW_APPLY: begin
+            reg [5:0] row_sum;
+            row_sum = {1'b0, draw_y} + {2'b00, draw_row};
+            disp_draw_we <= 1;
+            disp_draw_x <= draw_x;
+            disp_draw_y <= row_sum[4:0];
+            disp_draw_byte <= mem_read;
+            state <= S_DRAW_WAIT;
+          end
 
-            row_val = display[(draw_y + draw_row) & 5'h1f];
+          S_DRAW_WAIT: begin
+            // allow display to perform write/collision this cycle
+            state <= S_DRAW_CAPTURE;
+          end
 
-            for(b = 0; b < 8; b = b + 1) begin
-              if(mem_read[7 - b]) begin
-                b_bits = b[6:0];
-                x_sum = {1'b0, draw_x} + b_bits;
-                x_eff = x_sum[5:0];
-                bit_pos = 6'd63 - x_eff;
-                mask = 64'h1 << bit_pos;
-
-                if(row_val[bit_pos]) begin
-                  draw_collision <= 1;
-                end
-
-                row_val = row_val ^ mask;
-              end
-            end
-
-            display[(draw_y + draw_row) & 5'h1f] <= row_val;
-
+          S_DRAW_CAPTURE: begin
+            draw_collision <= draw_collision | disp_draw_collision;
             if(draw_row + 1 < draw_n) begin
               draw_row <= draw_row + 1;
               mem_addr <= I + {8'd0, draw_row} + 12'd1;
-              state <= S_DRAW;
+              state <= S_DRAW_FETCH;
               ram_wait <= 1;
             end else begin
-              V[15] <= {7'd0, draw_collision};
+              V[15] <= {7'd0, (draw_collision | disp_draw_collision)};
               PC <= pc_after;
               mem_addr <= pc_after;
               state <= S_FETCH_HI;
               ram_wait <= 1;
             end
+          end
+
+          S_DRAW_FETCH: begin
+            state <= S_DRAW_APPLY;
           end
 
           default: begin

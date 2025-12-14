@@ -21,7 +21,7 @@ async def run_until_pc(dut, pc, max_ticks=500):
 
 def read_pixel(dut, x, y):
     # 64x32 display stored as 64-bit rows; bit 63 is x=0 (MSB), bit 0 is x=63 (LSB).
-    row_val = int(dut.u_cpu.display[y].value)
+    row_val = int(dut.u_display.rows[y].value)
     return (row_val >> (63 - x)) & 1
 
 @cocotb.test()
@@ -52,17 +52,17 @@ async def test_clear_screen(dut):
     dut.u_mem.ram[0x200].value = 0x00
     dut.u_mem.ram[0x201].value = 0xE0
 
-    dut.u_cpu.display[0].value = 1
-    dut.u_cpu.display[1].value = 1
-    dut.u_cpu.display[31].value = 1
+    dut.u_display.rows[0].value = 1
+    dut.u_display.rows[1].value = 1
+    dut.u_display.rows[31].value = 1
 
     await reset_and_start(dut) 
 
     await tick(dut, 5)
 
-    assert dut.u_cpu.display[0].value == 0
-    assert dut.u_cpu.display[1].value == 0
-    assert dut.u_cpu.display[31].value == 0
+    assert dut.u_display.rows[0].value == 0
+    assert dut.u_display.rows[1].value == 0
+    assert dut.u_display.rows[31].value == 0
 
 @cocotb.test()
 async def test_annn(dut):
@@ -77,10 +77,13 @@ async def test_annn(dut):
 
 @cocotb.test()
 async def test_dxyn_draw_and_collision(dut):
-    if not hasattr(dut.u_cpu, "display"):
+    if not hasattr(dut.u_display, "rows"):
         raise OSError("display memory not implemented yet")
 
     ram = dut.u_mem.ram
+
+    for i in range(32):
+        dut.u_display.rows[i].value = 0
 
     # Two DXYN instructions (X=2, Y=3, N=3) back-to-back so we can detect collision on redraw.
     ram[0x200].value = 0xD2

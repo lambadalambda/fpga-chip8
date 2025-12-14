@@ -80,7 +80,7 @@ static void render(Vtop* top, SDL_Renderer* renderer, SDL_Texture* tex) {
   auto* r = top->rootp;
   uint32_t pixels[kWidth * kHeight];
   for (int y = 0; y < kHeight; ++y) {
-    uint64_t row = r->chip8_top__DOT__u_cpu__DOT__display[y];
+    uint64_t row = r->chip8_top__DOT__u_display__DOT__rows[y];
     for (int x = 0; x < kWidth; ++x) {
       bool on = (row >> (63 - x)) & 1ULL;
       pixels[y * kWidth + x] = on ? kOnColor : kOffColor;
