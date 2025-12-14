@@ -78,7 +78,10 @@ static SimOpts parse_args(int argc, char** argv) {
 
 static bool load_rom(Vtop* top, const std::string& path) {
   auto* r = top->rootp;
-  if (path.empty()) return true;
+  if (path.empty()) {
+    std::cout << "No ROM specified (pass a path arg or run: make sim ROM=roms/<file>.ch8)\n";
+    return true;
+  }
 
   std::ifstream f(path, std::ios::binary);
   if (!f) {
@@ -218,6 +221,9 @@ int main(int argc, char** argv) {
       quit = poll_events(&key_state);
       if (quit) break;
 
+      top.key_state = key_state;
+      tick(&top);
+
       if (top.key_wait) {
         render(&top, renderer, tex);
         int k = prompt_key(static_cast<uint8_t>(top.key_wait_reg));
@@ -225,15 +231,10 @@ int main(int argc, char** argv) {
           quit = true;
           break;
         }
-        uint16_t prev_keys = key_state;
         top.key_state = static_cast<uint16_t>(1u << k);
         tick(&top);
-        top.key_state = prev_keys;
-        continue;
+        top.key_state = key_state;
       }
-
-      top.key_state = key_state;
-      tick(&top);
     }
 
     render(&top, renderer, tex);
