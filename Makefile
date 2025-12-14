@@ -23,13 +23,14 @@ results.xml:
 
 # SDL interactive sim -----------------------------------------------------
 SDL_CYCLES ?= 2000
+SDL_KEY ?=
 SDL_RUNNER := sim_sdl_build/sdl_runner
 SDL_CFLAGS := $(shell sdl2-config --cflags 2>/dev/null)
 SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
 
 .PHONY: sim
 sim: $(SDL_RUNNER)
-	./$(SDL_RUNNER) $(if $(ROM),$(ROM)) $(SDL_CYCLES)
+	CHIP8_HELD_KEY=$(SDL_KEY) ./$(SDL_RUNNER) $(if $(ROM),$(ROM)) $(SDL_CYCLES)
 
 $(SDL_RUNNER): $(VERILOG_SOURCES) sim/sdl_main.cpp
 	@[ -n "$(SDL_CFLAGS)" ] || (echo "sdl2-config not found; install SDL2 (e.g. brew install sdl2)" && exit 1)

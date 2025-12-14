@@ -156,6 +156,18 @@ static int parse_hex_key(const std::string& line) {
   return -1;
 }
 
+static uint16_t held_key_mask_from_env() {
+  const char* env = std::getenv("CHIP8_HELD_KEY");
+  if (!env || env[0] == '\0') return 0;
+  int k = parse_hex_key(env);
+  if (k < 0) {
+    std::cerr << "Invalid CHIP8_HELD_KEY='" << env << "' (expected single hex digit 0-F)\n";
+    return 0;
+  }
+  std::cout << "Holding key 0x" << std::hex << k << std::dec << " for entire run\n";
+  return static_cast<uint16_t>(1u << k);
+}
+
 static int prompt_key(uint8_t reg) {
   while (true) {
     std::cout << "Fx0A waiting (store into V" << std::hex << static_cast<int>(reg)
@@ -215,25 +227,27 @@ int main(int argc, char** argv) {
   bool quit = false;
   uint64_t batch = opts.cycles;
   uint16_t key_state = 0;
+  uint16_t held_key_mask = held_key_mask_from_env();
 
   while (!quit) {
     for (uint64_t i = 0; i < batch && !quit; ++i) {
       quit = poll_events(&key_state);
       if (quit) break;
 
-      top.key_state = key_state;
+      uint16_t effective_keys = static_cast<uint16_t>(key_state | held_key_mask);
+      top.key_state = effective_keys;
       tick(&top);
 
-      if (top.key_wait) {
+      if (top.key_wait && effective_keys == 0) {
         render(&top, renderer, tex);
         int k = prompt_key(static_cast<uint8_t>(top.key_wait_reg));
         if (k < 0) {
           quit = true;
           break;
         }
-        top.key_state = static_cast<uint16_t>(1u << k);
+        top.key_state = static_cast<uint16_t>(held_key_mask | (1u << k));
         tick(&top);
-        top.key_state = key_state;
+        top.key_state = effective_keys;
       }
     }
 
