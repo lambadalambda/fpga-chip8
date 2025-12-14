@@ -175,6 +175,14 @@ module cpu (
                     // 8xy3: Set Vx = Vx XOR Vy.
                     V[x] <= V[x] ^ V[y];
                   end
+                  
+                  4'h4: begin
+                    // 8xy4: Set Vx = Vx + Vy, set VF = carry.
+                    reg [8:0] sum;
+                    sum = V[x] + V[y];
+                    V[x] <= sum[7:0];
+                    V[15] <= {7'd0, sum[8]};
+                  end
 
                   default: begin
                   end

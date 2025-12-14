@@ -444,3 +444,35 @@ async def test_8xy3_xor_vx_vy(dut):
     assert int(dut.u_cpu.V[1].value) == 0x06
     assert int(dut.u_cpu.V[2].value) == 0x0C
     assert int(dut.u_cpu.V[15].value) == 0xAA
+
+@cocotb.test()
+async def test_8xy4_add_no_carry(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x8124)  # V1 += V2, VF = carry
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[1].value = 10
+    dut.u_cpu.V[2].value = 20
+    dut.u_cpu.V[15].value = 0xAA
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.V[1].value) == 30
+    assert int(dut.u_cpu.V[2].value) == 20
+    assert int(dut.u_cpu.V[15].value) == 0
+
+@cocotb.test()
+async def test_8xy4_add_with_carry(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x8124)  # V1 += V2, VF = carry
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[1].value = 0xC8  # 200
+    dut.u_cpu.V[2].value = 0x64  # 100
+    dut.u_cpu.V[15].value = 0
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.V[1].value) == 0x2C
+    assert int(dut.u_cpu.V[2].value) == 0x64
+    assert int(dut.u_cpu.V[15].value) == 1
