@@ -476,3 +476,135 @@ async def test_8xy4_add_with_carry(dut):
     assert int(dut.u_cpu.V[1].value) == 0x2C
     assert int(dut.u_cpu.V[2].value) == 0x64
     assert int(dut.u_cpu.V[15].value) == 1
+
+@cocotb.test()
+async def test_8xy5_sub_no_borrow(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x8125)  # V1 -= V2, VF = !borrow
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[1].value = 5
+    dut.u_cpu.V[2].value = 3
+    dut.u_cpu.V[15].value = 0
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.V[1].value) == 2
+    assert int(dut.u_cpu.V[2].value) == 3
+    assert int(dut.u_cpu.V[15].value) == 1
+
+@cocotb.test()
+async def test_8xy5_sub_with_borrow(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x8125)  # V1 -= V2, VF = !borrow
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[1].value = 3
+    dut.u_cpu.V[2].value = 5
+    dut.u_cpu.V[15].value = 1
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.V[1].value) == 254
+    assert int(dut.u_cpu.V[2].value) == 5
+    assert int(dut.u_cpu.V[15].value) == 0
+
+@cocotb.test()
+async def test_8xy7_subn_no_borrow(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x8127)  # V1 = V2 - V1, VF = !borrow
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[1].value = 3
+    dut.u_cpu.V[2].value = 5
+    dut.u_cpu.V[15].value = 0
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.V[1].value) == 2
+    assert int(dut.u_cpu.V[2].value) == 5
+    assert int(dut.u_cpu.V[15].value) == 1
+
+@cocotb.test()
+async def test_8xy7_subn_with_borrow(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x8127)  # V1 = V2 - V1, VF = !borrow
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[1].value = 5
+    dut.u_cpu.V[2].value = 3
+    dut.u_cpu.V[15].value = 1
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.V[1].value) == 254
+    assert int(dut.u_cpu.V[2].value) == 3
+    assert int(dut.u_cpu.V[15].value) == 0
+
+
+@cocotb.test()
+async def test_8xy6_shr_vx_vy_lsb_1(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x8126)  # V1 = V2 >> 1, VF = LSB of V2
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[1].value = 0xAA
+    dut.u_cpu.V[2].value = 0x03
+    dut.u_cpu.V[15].value = 0
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.V[1].value) == 0x01
+    assert int(dut.u_cpu.V[2].value) == 0x03
+    assert int(dut.u_cpu.V[15].value) == 1
+
+
+@cocotb.test()
+async def test_8xy6_shr_vx_vy_lsb_0(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x8126)  # V1 = V2 >> 1, VF = LSB of V2
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[1].value = 0xAA
+    dut.u_cpu.V[2].value = 0x02
+    dut.u_cpu.V[15].value = 0xFF
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.V[1].value) == 0x01
+    assert int(dut.u_cpu.V[2].value) == 0x02
+    assert int(dut.u_cpu.V[15].value) == 0
+
+
+@cocotb.test()
+async def test_8xye_shl_vx_vy_msb_1(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x812E)  # V1 = V2 << 1, VF = MSB of V2
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[1].value = 0xAA
+    dut.u_cpu.V[2].value = 0x81
+    dut.u_cpu.V[15].value = 0
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.V[1].value) == 0x02
+    assert int(dut.u_cpu.V[2].value) == 0x81
+    assert int(dut.u_cpu.V[15].value) == 1
+
+
+@cocotb.test()
+async def test_8xye_shl_vx_vy_msb_0(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x812E)  # V1 = V2 << 1, VF = MSB of V2
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[1].value = 0xAA
+    dut.u_cpu.V[2].value = 0x7F
+    dut.u_cpu.V[15].value = 0xFF
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.V[1].value) == 0xFE
+    assert int(dut.u_cpu.V[2].value) == 0x7F
+    assert int(dut.u_cpu.V[15].value) == 0

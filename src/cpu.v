@@ -175,13 +175,45 @@ module cpu (
                     // 8xy3: Set Vx = Vx XOR Vy.
                     V[x] <= V[x] ^ V[y];
                   end
-                  
+
                   4'h4: begin
                     // 8xy4: Set Vx = Vx + Vy, set VF = carry.
                     reg [8:0] sum;
                     sum = V[x] + V[y];
                     V[x] <= sum[7:0];
                     V[15] <= {7'd0, sum[8]};
+                  end
+
+                  4'h5: begin
+                    // 8xy5: Set Vx = Vx - Vy, set VF = !borrow.
+                    reg no_borrow;
+                    no_borrow = (V[x] >= V[y]);
+                    V[x] <= V[x] - V[y];
+                    V[15] <= {7'd0, no_borrow};
+                  end
+
+                  4'h6: begin
+                    // 8xy6: Set Vx = Vy >> 1, set VF = LSB of Vy.
+                    reg [7:0] vy;
+                    vy = V[y];
+                    V[x] <= vy >> 1;
+                    V[15] <= {7'd0, vy[0]};
+                  end
+
+                  4'h7: begin
+                    // 8xy7: Set Vx = Vy - Vx, set VF = !borrow.
+                    reg no_borrow;
+                    no_borrow = (V[y] >= V[x]);
+                    V[x] <= V[y] - V[x];
+                    V[15] <= {7'd0, no_borrow};
+                  end
+
+                  4'hE: begin
+                    // 8xyE: Set Vx = Vy << 1, set VF = MSB of Vy.
+                    reg [7:0] vy;
+                    vy = V[y];
+                    V[x] <= vy << 1;
+                    V[15] <= {7'd0, vy[7]};
                   end
 
                   default: begin
