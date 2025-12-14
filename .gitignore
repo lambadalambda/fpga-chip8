@@ -1,4 +1,7 @@
 __pycache__
 obj_dir
 sim_build
+sim_build_cocotb
+sim_sdl_build
+sim_sdl_build.dSYM
 results.xml

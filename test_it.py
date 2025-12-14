@@ -47,7 +47,7 @@ async def test_clear_screen(dut):
 
     dut.u_cpu.display[0].value = 1
     dut.u_cpu.display[1].value = 1
-    dut.u_cpu.display[63].value = 1
+    dut.u_cpu.display[31].value = 1
 
     await reset_and_start(dut) 
 
@@ -55,7 +55,7 @@ async def test_clear_screen(dut):
 
     assert dut.u_cpu.display[0].value == 0
     assert dut.u_cpu.display[1].value == 0
-    assert dut.u_cpu.display[63].value == 0
+    assert dut.u_cpu.display[31].value == 0
 
 @cocotb.test()
 async def test_annn(dut):
