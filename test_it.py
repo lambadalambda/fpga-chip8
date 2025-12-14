@@ -292,3 +292,23 @@ async def test_1nnn_jump(dut):
 
     assert int(dut.u_cpu.V[1].value) == 0x01
     assert int(dut.u_cpu.V[2].value) == 0x01
+
+@cocotb.test()
+async def test_2nnn_call_pushes_return_address(dut):
+    if not hasattr(dut.u_cpu, "stack") or not hasattr(dut.u_cpu, "SP"):
+        raise OSError("stack not implemented yet")
+
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x2210)  # call 0x210
+    write_opcode(ram, 0x202, 0x61FF)  # V1 = 0xFF (should not execute without return)
+
+    write_opcode(ram, 0x210, 0x6101)  # V1 = 0x01
+    write_opcode(ram, 0x212, 0x6202)  # V2 = 0x02
+
+    await reset_and_start(dut)
+    await run_until_pc(dut, 0x214)
+
+    assert int(dut.u_cpu.V[1].value) == 0x01
+    assert int(dut.u_cpu.V[2].value) == 0x02
+    assert int(dut.u_cpu.SP.value) == 1
+    assert int(dut.u_cpu.stack[0].value) == 0x202

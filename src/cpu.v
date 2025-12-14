@@ -17,6 +17,8 @@ module cpu (
   reg [7:0] V [15:0];
   reg [11:0] I = 0;
   reg [11:0] PC = 12'h200;
+  reg [11:0] stack [0:15] /* verilator public_flat_rw */;
+  reg [3:0] SP = 0;
 
   // Draw bookkeeping
   reg [5:0] draw_x;
@@ -54,6 +56,7 @@ module cpu (
     end else begin
       if (reset) begin
         PC <= 12'h200;
+        SP <= 0;
         mem_addr <= 12'h200;
         mem_we <= 0;
         mem_write <= 8'd0;
@@ -97,6 +100,13 @@ module cpu (
             case(op)
               4'h1: begin
                 // 1nnn: Jump to address nnn.
+                pc_next = nnn;
+              end
+              
+              4'h2: begin
+                // 2nnn: Call subroutine at nnn (push return address onto stack).
+                stack[SP] <= pc_next;
+                SP <= SP + 1;
                 pc_next = nnn;
               end
 
