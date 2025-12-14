@@ -33,6 +33,11 @@ module cpu (
   reg [4:0] store_x;
   reg [4:0] store_idx;
 
+  // Fx65 (load V0..Vx) bookkeeping.
+  reg [11:0] load_base;
+  reg [4:0] load_x;
+  reg [4:0] load_idx;
+
   localparam S_FETCH_HI = 4'd0;
   localparam S_FETCH_LO = 4'd1;
   localparam S_EXEC     = 4'd2;
@@ -41,6 +46,7 @@ module cpu (
   localparam S_DRAW_WAIT     = 4'd5;
   localparam S_DRAW_CAPTURE  = 4'd6;
   localparam S_STORE_REGS    = 4'd7;
+  localparam S_LOAD_REGS     = 4'd8;
 
   reg [3:0] state;
 
@@ -194,6 +200,17 @@ module cpu (
 
                   state <= S_STORE_REGS;
                   advance_pc = 1'b0;
+                end else if(kk == 8'h65) begin
+                  // Fx65: Load V0..Vx from memory starting at I (I increments by x+1).
+                  load_base <= I;
+                  load_x <= {1'b0, x};
+                  load_idx <= 5'd0;
+                  pc_after <= pc_next;
+
+                  mem_addr <= I;
+                  state <= S_LOAD_REGS;
+                  ram_wait <= 1;
+                  advance_pc = 1'b0;
                 end
               end
 
@@ -253,6 +270,21 @@ module cpu (
             end else begin
               mem_we <= 0;
               I <= store_base + {7'd0, store_x} + 12'd1;
+              PC <= pc_after;
+              mem_addr <= pc_after;
+              state <= S_FETCH_HI;
+              ram_wait <= 1;
+            end
+          end
+          
+          S_LOAD_REGS: begin
+            V[load_idx[3:0]] <= mem_read;
+            if(load_idx < load_x) begin
+              load_idx <= load_idx + 1;
+              mem_addr <= load_base + {7'd0, load_idx} + 12'd1;
+              ram_wait <= 1;
+            end else begin
+              I <= load_base + {7'd0, load_x} + 12'd1;
               PC <= pc_after;
               mem_addr <= pc_after;
               state <= S_FETCH_HI;

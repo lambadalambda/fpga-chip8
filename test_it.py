@@ -336,3 +336,30 @@ async def test_fx55_store_v0_to_vx(dut):
     assert int(ram[base + 2].value) == 0x56
     assert int(dut.u_cpu.I.value) == base + 3
     assert int(dut.u_cpu.V[15].value) == 0xAA
+
+@cocotb.test()
+async def test_fx65_load_v0_to_vx(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0xF265)  # V0..V2 = [I]..[I+2]
+
+    base = 0x300
+    ram[base + 0].value = 0x12
+    ram[base + 1].value = 0x34
+    ram[base + 2].value = 0x56
+
+    await reset_and_start(dut)
+    dut.u_cpu.I.value = base
+    dut.u_cpu.V[0].value = 0xFF
+    dut.u_cpu.V[1].value = 0xFF
+    dut.u_cpu.V[2].value = 0xFF
+    dut.u_cpu.V[3].value = 0x77
+    dut.u_cpu.V[15].value = 0xAA
+
+    await run_until_pc(dut, 0x202)
+
+    assert int(dut.u_cpu.V[0].value) == 0x12
+    assert int(dut.u_cpu.V[1].value) == 0x34
+    assert int(dut.u_cpu.V[2].value) == 0x56
+    assert int(dut.u_cpu.V[3].value) == 0x77
+    assert int(dut.u_cpu.I.value) == base + 3
+    assert int(dut.u_cpu.V[15].value) == 0xAA
