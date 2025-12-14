@@ -41,6 +41,7 @@ module cpu (
 
   wire [3:0] op = instr[15:12];
   wire [3:0] x  = instr[11:8];
+  wire [3:0] y  = instr[7:4];
   wire [7:0] kk = instr[7:0];
   wire [11:0] nnn = instr[11:0];
 
@@ -94,6 +95,29 @@ module cpu (
             advance_pc = 1'b1;
 
             case(op)
+              4'h3: begin
+                // 3xnn: Skip next instruction if Vx == kk.
+                if(V[x] == kk) begin
+                  pc_next = PC + 4;
+                end
+              end
+
+              4'h4: begin
+                // 4xnn: Skip next instruction if Vx != kk.
+                if(V[x] != kk) begin
+                  pc_next = PC + 4;
+                end
+              end
+
+              4'h5: begin
+                // 5xy0: Skip next instruction if Vx == Vy.
+                if(instr[3:0] == 4'h0) begin
+                  if(V[x] == V[y]) begin
+                    pc_next = PC + 4;
+                  end
+                end
+              end
+
               4'h6: begin
                 V[x] <= kk;
               end
@@ -110,7 +134,7 @@ module cpu (
 
               4'hD: begin
                 draw_x <= V[x][5:0];
-                draw_y <= V[instr[7:4]][4:0];
+                draw_y <= V[y][4:0];
                 draw_n <= instr[3:0];
                 draw_row <= 0;
                 draw_collision <= 0;

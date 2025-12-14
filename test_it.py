@@ -24,6 +24,10 @@ def read_pixel(dut, x, y):
     row_val = int(dut.u_display.rows[y].value)
     return (row_val >> (63 - x)) & 1
 
+def write_opcode(ram, addr, opcode):
+    ram[addr].value = (opcode >> 8) & 0xFF
+    ram[addr + 1].value = opcode & 0xFF
+
 @cocotb.test()
 async def test_reset(dut):
     await reset_and_start(dut)
@@ -120,3 +124,95 @@ async def test_dxyn_draw_and_collision(dut):
     assert int(dut.u_cpu.V[15].value) == 1
     for coords in expected_on:
         assert read_pixel(dut, *coords) == 0
+
+@cocotb.test()
+async def test_3xnn_skip_if_equal(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x6111)  # V1 = 0x11
+    write_opcode(ram, 0x202, 0x600A)  # V0 = 0x0A
+    write_opcode(ram, 0x204, 0x300A)  # skip if V0 == 0x0A
+    write_opcode(ram, 0x206, 0x61FF)  # V1 = 0xFF (should be skipped)
+    write_opcode(ram, 0x208, 0x6201)  # V2 = 0x01
+
+    await reset_and_start(dut)
+    await run_until_pc(dut, 0x20A)
+
+    assert int(dut.u_cpu.V[1].value) == 0x11
+    assert int(dut.u_cpu.V[2].value) == 0x01
+
+@cocotb.test()
+async def test_3xnn_no_skip_if_not_equal(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x6111)  # V1 = 0x11
+    write_opcode(ram, 0x202, 0x600A)  # V0 = 0x0A
+    write_opcode(ram, 0x204, 0x300B)  # do not skip (V0 != 0x0B)
+    write_opcode(ram, 0x206, 0x61FF)  # V1 = 0xFF
+    write_opcode(ram, 0x208, 0x6201)  # V2 = 0x01
+
+    await reset_and_start(dut)
+    await run_until_pc(dut, 0x20A)
+
+    assert int(dut.u_cpu.V[1].value) == 0xFF
+    assert int(dut.u_cpu.V[2].value) == 0x01
+
+@cocotb.test()
+async def test_4xnn_skip_if_not_equal(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x6111)  # V1 = 0x11
+    write_opcode(ram, 0x202, 0x600A)  # V0 = 0x0A
+    write_opcode(ram, 0x204, 0x400B)  # skip if V0 != 0x0B
+    write_opcode(ram, 0x206, 0x61FF)  # V1 = 0xFF (should be skipped)
+    write_opcode(ram, 0x208, 0x6201)  # V2 = 0x01
+
+    await reset_and_start(dut)
+    await run_until_pc(dut, 0x20A)
+
+    assert int(dut.u_cpu.V[1].value) == 0x11
+    assert int(dut.u_cpu.V[2].value) == 0x01
+
+@cocotb.test()
+async def test_4xnn_no_skip_if_equal(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x6111)  # V1 = 0x11
+    write_opcode(ram, 0x202, 0x600A)  # V0 = 0x0A
+    write_opcode(ram, 0x204, 0x400A)  # do not skip (V0 == 0x0A)
+    write_opcode(ram, 0x206, 0x61FF)  # V1 = 0xFF
+    write_opcode(ram, 0x208, 0x6201)  # V2 = 0x01
+
+    await reset_and_start(dut)
+    await run_until_pc(dut, 0x20A)
+
+    assert int(dut.u_cpu.V[1].value) == 0xFF
+    assert int(dut.u_cpu.V[2].value) == 0x01
+
+@cocotb.test()
+async def test_5xy0_skip_if_equal(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x6111)  # V1 = 0x11
+    write_opcode(ram, 0x202, 0x620A)  # V2 = 0x0A
+    write_opcode(ram, 0x204, 0x630A)  # V3 = 0x0A
+    write_opcode(ram, 0x206, 0x5230)  # skip if V2 == V3
+    write_opcode(ram, 0x208, 0x61FF)  # V1 = 0xFF (should be skipped)
+    write_opcode(ram, 0x20A, 0x6401)  # V4 = 0x01
+
+    await reset_and_start(dut)
+    await run_until_pc(dut, 0x20C)
+
+    assert int(dut.u_cpu.V[1].value) == 0x11
+    assert int(dut.u_cpu.V[4].value) == 0x01
+
+@cocotb.test()
+async def test_5xy0_no_skip_if_not_equal(dut):
+    ram = dut.u_mem.ram
+    write_opcode(ram, 0x200, 0x6111)  # V1 = 0x11
+    write_opcode(ram, 0x202, 0x620A)  # V2 = 0x0A
+    write_opcode(ram, 0x204, 0x630B)  # V3 = 0x0B
+    write_opcode(ram, 0x206, 0x5230)  # do not skip (V2 != V3)
+    write_opcode(ram, 0x208, 0x61FF)  # V1 = 0xFF
+    write_opcode(ram, 0x20A, 0x6401)  # V4 = 0x01
+
+    await reset_and_start(dut)
+    await run_until_pc(dut, 0x20C)
+
+    assert int(dut.u_cpu.V[1].value) == 0xFF
+    assert int(dut.u_cpu.V[4].value) == 0x01
