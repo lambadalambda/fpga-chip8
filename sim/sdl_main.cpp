@@ -164,8 +164,31 @@ static uint16_t held_key_mask_from_env() {
     std::cerr << "Invalid CHIP8_HELD_KEY='" << env << "' (expected single hex digit 0-F)\n";
     return 0;
   }
-  std::cout << "Holding key 0x" << std::hex << k << std::dec << " for entire run\n";
   return static_cast<uint16_t>(1u << k);
+}
+
+static uint64_t held_key_delay_from_env() {
+  const char* env = std::getenv("CHIP8_HELD_KEY_DELAY");
+  if (!env || env[0] == '\0') return 0;
+  char* end = nullptr;
+  uint64_t v = std::strtoull(env, &end, 10);
+  if (end == env || *end != '\0') {
+    std::cerr << "Invalid CHIP8_HELD_KEY_DELAY='" << env << "' (expected decimal integer)\n";
+    return 0;
+  }
+  return v;
+}
+
+static uint64_t held_key_len_from_env() {
+  const char* env = std::getenv("CHIP8_HELD_KEY_LEN");
+  if (!env || env[0] == '\0') return 0;
+  char* end = nullptr;
+  uint64_t v = std::strtoull(env, &end, 10);
+  if (end == env || *end != '\0') {
+    std::cerr << "Invalid CHIP8_HELD_KEY_LEN='" << env << "' (expected decimal integer)\n";
+    return 0;
+  }
+  return v;
 }
 
 static int prompt_key(uint8_t reg) {
@@ -228,15 +251,40 @@ int main(int argc, char** argv) {
   uint64_t batch = opts.cycles;
   uint16_t key_state = 0;
   uint16_t held_key_mask = held_key_mask_from_env();
+  uint64_t held_key_delay = held_key_delay_from_env();
+  uint64_t held_key_len = held_key_len_from_env();
+  uint64_t cycle = 0;
+
+  if (held_key_mask) {
+    int key = -1;
+    for (int i = 0; i < 16; ++i) {
+      if (held_key_mask & (1u << i)) key = i;
+    }
+    std::cout << "Auto key: 0x" << std::hex << key << std::dec;
+    if (held_key_delay) std::cout << " (starts after " << held_key_delay << " cycles)";
+    if (held_key_len) {
+      std::cout << " (duration " << held_key_len << " cycles)";
+    } else {
+      std::cout << " (held)";
+    }
+    std::cout << "\n";
+  }
 
   while (!quit) {
     for (uint64_t i = 0; i < batch && !quit; ++i) {
       quit = poll_events(&key_state);
       if (quit) break;
 
-      uint16_t effective_keys = static_cast<uint16_t>(key_state | held_key_mask);
+      uint16_t held = 0;
+      if (held_key_mask && cycle >= held_key_delay) {
+        if (held_key_len == 0 || cycle < held_key_delay + held_key_len) {
+          held = held_key_mask;
+        }
+      }
+      uint16_t effective_keys = static_cast<uint16_t>(key_state | held);
       top.key_state = effective_keys;
       tick(&top);
+      ++cycle;
 
       if (top.key_wait && effective_keys == 0) {
         render(&top, renderer, tex);
@@ -245,8 +293,9 @@ int main(int argc, char** argv) {
           quit = true;
           break;
         }
-        top.key_state = static_cast<uint16_t>(held_key_mask | (1u << k));
+        top.key_state = static_cast<uint16_t>(held | (1u << k));
         tick(&top);
+        ++cycle;
         top.key_state = effective_keys;
       }
     }
