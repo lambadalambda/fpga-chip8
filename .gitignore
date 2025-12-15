@@ -1,4 +1,5 @@
 __pycache__
+build
 obj_dir
 sim_build
 sim_build_cocotb

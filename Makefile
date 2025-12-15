@@ -44,3 +44,26 @@ $(SDL_RUNNER): $(VERILOG_SOURCES) sim/sdl_main.cpp
 clean:
 	$(MAKE) -f $(COCOTB_MK) clean SIM_BUILD=$(SIM_BUILD) || true
 	rm -rf sim_sdl_build sim_sdl_build.dSYM $(SDL_RUNNER) results.xml
+
+# Gowin Tang Nano 20K build -------------------------------------------------
+GOWIN_SH ?= /Applications/GowinIDE.app/Contents/Resources/Gowin_EDA/IDE/bin/gw_sh
+NANO20K_BUILD_DIR ?= build/nano20k
+NANO20K_ROM ?= roms/heart_monitor.ch8
+NANO20K_TCL ?= nano20k/build.tcl
+NANO20K_MEM := $(NANO20K_BUILD_DIR)/chip8_memory_rom.v
+NANO20K_FS := $(NANO20K_BUILD_DIR)/chip8_nano20k.fs
+
+.PHONY: nano20k
+nano20k: $(NANO20K_FS)
+
+$(NANO20K_MEM): $(NANO20K_ROM) tools/gen_chip8_memory.py
+	@mkdir -p $(NANO20K_BUILD_DIR)
+	python3 tools/gen_chip8_memory.py $(NANO20K_ROM) $(NANO20K_MEM)
+
+$(NANO20K_FS): $(NANO20K_MEM) nano20k/build.tcl nano20k/src/chip8_hdmi_top.v \
+	src/cpu.v src/display.v hdmi_example/src/hdmi.cst hdmi_example/src/nano_20k_video.sdc \
+	hdmi_example/src/dvi_tx/dvi_tx.v hdmi_example/src/gowin_rpll/TMDS_rPLL.v \
+	hdmi_example/src/testpattern.v hdmi_example/src/key_led_ctrl.v
+	@[ -x "$(GOWIN_SH)" ] || (echo "gw_sh not found at $(GOWIN_SH)"; exit 1)
+	@mkdir -p $(NANO20K_BUILD_DIR)
+	@cd $(NANO20K_BUILD_DIR) && "$(GOWIN_SH)" "../../$(NANO20K_TCL)" && cp impl/pnr/chip8_nano20k.fs chip8_nano20k.fs
