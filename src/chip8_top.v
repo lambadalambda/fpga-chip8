@@ -17,7 +17,6 @@ module chip8_top(
   wire [4:0] disp_draw_y;
   wire [7:0] disp_draw_byte;
   wire disp_draw_collision;
-  wire [63:0] disp_row_read;
 
   cpu u_cpu(
     .clk(clk),
@@ -34,7 +33,6 @@ module chip8_top(
     .disp_draw_y(disp_draw_y),
     .disp_draw_byte(disp_draw_byte),
     .disp_draw_collision(disp_draw_collision),
-    .disp_row_read(disp_row_read),
     .key_wait(key_wait),
     .key_wait_reg(key_wait_reg)
   );
@@ -55,7 +53,6 @@ module chip8_top(
     .draw_y(disp_draw_y),
     .draw_byte(disp_draw_byte),
     .draw_collision(disp_draw_collision),
-    .row_read(disp_row_read),
     .read_x(6'd0),
     .read_y(5'd0),
     .read_pixel()

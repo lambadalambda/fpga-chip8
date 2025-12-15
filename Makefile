@@ -66,4 +66,4 @@ $(NANO20K_FS): $(NANO20K_MEM) nano20k/build.tcl nano20k/src/chip8_hdmi_top.v \
 	hdmi_example/src/testpattern.v hdmi_example/src/key_led_ctrl.v
 	@[ -x "$(GOWIN_SH)" ] || (echo "gw_sh not found at $(GOWIN_SH)"; exit 1)
 	@mkdir -p $(NANO20K_BUILD_DIR)
-	@cd $(NANO20K_BUILD_DIR) && "$(GOWIN_SH)" "../../$(NANO20K_TCL)" && cp impl/pnr/chip8_nano20k.fs chip8_nano20k.fs
+	@cd $(NANO20K_BUILD_DIR) && "$(GOWIN_SH)" "../../$(NANO20K_TCL)" && cp -f impl/pnr/chip8_nano20k.fs chip8_nano20k.fs

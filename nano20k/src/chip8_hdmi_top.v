@@ -123,7 +123,6 @@ module chip8_hdmi_top (
   wire [4:0] disp_draw_y;
   wire [7:0] disp_draw_byte;
   wire disp_draw_collision;
-  wire [63:0] disp_row_read;
 
   wire key_wait;
   wire [3:0] key_wait_reg;
@@ -143,7 +142,6 @@ module chip8_hdmi_top (
     .disp_draw_y(disp_draw_y),
     .disp_draw_byte(disp_draw_byte),
     .disp_draw_collision(disp_draw_collision),
-    .disp_row_read(disp_row_read),
     .key_wait(key_wait),
     .key_wait_reg(key_wait_reg)
   );
@@ -159,15 +157,21 @@ module chip8_hdmi_top (
   // ------------------------------------------------------------
   // Display / pixel mapping
   // Scale 64x32 CHIP-8 up by 16x: 1024x512, centered in 1280x720.
-  localparam [11:0] kXOffset = 12'd128;
-  localparam [11:0] kYOffset = 12'd104;
+  localparam [11:0] kXStart = 12'd128;
+  localparam [11:0] kXEnd   = 12'd1152;  // 128 + 1024
+  localparam [11:0] kYStart = 12'd104;
+  localparam [11:0] kYEnd   = 12'd616;   // 104 + 512
 
   wire in_chip_region =
-      (active_x >= kXOffset) && (active_x < (kXOffset + 12'd1024)) &&
-      (active_y >= kYOffset) && (active_y < (kYOffset + 12'd512));
+      (active_x >= kXStart) && (active_x < kXEnd) &&
+      (active_y >= kYStart) && (active_y < kYEnd);
 
-  wire [5:0] chip_x = in_chip_region ? ((active_x - kXOffset) >> 4) : 6'd0;
-  wire [4:0] chip_y = in_chip_region ? ((active_y - kYOffset) >> 4) : 5'd0;
+  // NOTE: Use explicit bit slices instead of shifts so synthesis can't accidentally
+  // narrow intermediates and cause wrap/duplication artifacts.
+  wire [11:0] chip_x_off = active_x - kXStart;  // 0..1023 when in_chip_region
+  wire [11:0] chip_y_off = active_y - kYStart;  // 0..511 when in_chip_region
+  wire [5:0] chip_x = in_chip_region ? chip_x_off[9:4] : 6'd0;
+  wire [4:0] chip_y = in_chip_region ? chip_y_off[8:4] : 5'd0;
 
   wire disp_pixel_on;
 
@@ -179,31 +183,17 @@ module chip8_hdmi_top (
     .draw_y(disp_draw_y),
     .draw_byte(disp_draw_byte),
     .draw_collision(disp_draw_collision),
-    .row_read(disp_row_read),
     .read_x(chip_x),
     .read_y(chip_y),
     .read_pixel(disp_pixel_on)
   );
 
-  reg [7:0] pix_r;
-  reg [7:0] pix_g;
-  reg [7:0] pix_b;
-
-  always @(posedge pix_clk or negedge hdmi4_rst_n) begin
-    if (!hdmi4_rst_n) begin
-      pix_r <= 8'd0;
-      pix_g <= 8'd0;
-      pix_b <= 8'd0;
-    end else if (tp_de_in && in_chip_region && disp_pixel_on) begin
-      pix_r <= 8'hFF;
-      pix_g <= 8'hFF;
-      pix_b <= 8'hFF;
-    end else begin
-      pix_r <= 8'd0;
-      pix_g <= 8'd0;
-      pix_b <= 8'd0;
-    end
-  end
+  wire [7:0] vid_r = (tp_de_in && in_chip_region && disp_pixel_on) ? 8'hFF : 8'h00;
+  wire [7:0] vid_g = (tp_de_in && in_chip_region && disp_pixel_on) ? 8'hFF : 8'h00;
+  wire [7:0] vid_b = (tp_de_in && in_chip_region && disp_pixel_on) ? 8'hFF : 8'h00;
+  wire vid_de = tp_de_in;
+  wire vid_hs = tp_hs_in;
+  wire vid_vs = tp_vs_in;
 
   // ------------------------------------------------------------
   // HDMI output
@@ -211,12 +201,12 @@ module chip8_hdmi_top (
     .I_rst_n(hdmi4_rst_n),
     .I_serial_clk(serial_clk),
     .I_rgb_clk(pix_clk),
-    .I_rgb_vs(tp_vs_in),
-    .I_rgb_hs(tp_hs_in),
-    .I_rgb_de(tp_de_in),
-    .I_rgb_r(pix_r),
-    .I_rgb_g(pix_g),
-    .I_rgb_b(pix_b),
+    .I_rgb_vs(vid_vs),
+    .I_rgb_hs(vid_hs),
+    .I_rgb_de(vid_de),
+    .I_rgb_r(vid_r),
+    .I_rgb_g(vid_g),
+    .I_rgb_b(vid_b),
     .O_tmds_clk_p(O_tmds_clk_p),
     .O_tmds_clk_n(O_tmds_clk_n),
     .O_tmds_data_p(O_tmds_data_p),
@@ -245,4 +235,3 @@ module chip8_hdmi_top (
   assign running = (run_cnt < 32'd14_000_000) ? 1'b1 : 1'b0;
 
 endmodule
-

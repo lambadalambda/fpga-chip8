@@ -13,7 +13,6 @@ module cpu (
   output reg [4:0] disp_draw_y,
   output reg [7:0] disp_draw_byte,
   input wire disp_draw_collision,
-  input wire [63:0] disp_row_read,
   output reg key_wait,
   output reg [3:0] key_wait_reg
 );

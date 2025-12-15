@@ -9,8 +9,6 @@ module chip8_display(
   input [7:0] draw_byte,
   output reg draw_collision,
 
-  output [63:0] row_read,
-
   // Read a single pixel for video output.
   input [5:0] read_x,
   input [4:0] read_y,
@@ -18,10 +16,6 @@ module chip8_display(
 );
 
   reg [63:0] rows [0:31] /* verilator public_flat_rw */;
-
-  assign row_read = rows[draw_y];
-  wire [5:0] read_bit = 6'd63 - read_x;
-  assign read_pixel = rows[read_y][read_bit];
 
   integer i;
   always @(posedge clk) begin
@@ -59,5 +53,83 @@ module chip8_display(
       draw_collision <= 0;
     end
   end
+
+  // Read path: use constant bit selects (via case) to avoid variable-index
+  // bit-select synthesis quirks.
+  function pixel_from_row;
+    input [63:0] row;
+    input [5:0] x;
+    begin
+      case(x)
+        6'd0:  pixel_from_row = row[63];
+        6'd1:  pixel_from_row = row[62];
+        6'd2:  pixel_from_row = row[61];
+        6'd3:  pixel_from_row = row[60];
+        6'd4:  pixel_from_row = row[59];
+        6'd5:  pixel_from_row = row[58];
+        6'd6:  pixel_from_row = row[57];
+        6'd7:  pixel_from_row = row[56];
+        6'd8:  pixel_from_row = row[55];
+        6'd9:  pixel_from_row = row[54];
+        6'd10: pixel_from_row = row[53];
+        6'd11: pixel_from_row = row[52];
+        6'd12: pixel_from_row = row[51];
+        6'd13: pixel_from_row = row[50];
+        6'd14: pixel_from_row = row[49];
+        6'd15: pixel_from_row = row[48];
+        6'd16: pixel_from_row = row[47];
+        6'd17: pixel_from_row = row[46];
+        6'd18: pixel_from_row = row[45];
+        6'd19: pixel_from_row = row[44];
+        6'd20: pixel_from_row = row[43];
+        6'd21: pixel_from_row = row[42];
+        6'd22: pixel_from_row = row[41];
+        6'd23: pixel_from_row = row[40];
+        6'd24: pixel_from_row = row[39];
+        6'd25: pixel_from_row = row[38];
+        6'd26: pixel_from_row = row[37];
+        6'd27: pixel_from_row = row[36];
+        6'd28: pixel_from_row = row[35];
+        6'd29: pixel_from_row = row[34];
+        6'd30: pixel_from_row = row[33];
+        6'd31: pixel_from_row = row[32];
+        6'd32: pixel_from_row = row[31];
+        6'd33: pixel_from_row = row[30];
+        6'd34: pixel_from_row = row[29];
+        6'd35: pixel_from_row = row[28];
+        6'd36: pixel_from_row = row[27];
+        6'd37: pixel_from_row = row[26];
+        6'd38: pixel_from_row = row[25];
+        6'd39: pixel_from_row = row[24];
+        6'd40: pixel_from_row = row[23];
+        6'd41: pixel_from_row = row[22];
+        6'd42: pixel_from_row = row[21];
+        6'd43: pixel_from_row = row[20];
+        6'd44: pixel_from_row = row[19];
+        6'd45: pixel_from_row = row[18];
+        6'd46: pixel_from_row = row[17];
+        6'd47: pixel_from_row = row[16];
+        6'd48: pixel_from_row = row[15];
+        6'd49: pixel_from_row = row[14];
+        6'd50: pixel_from_row = row[13];
+        6'd51: pixel_from_row = row[12];
+        6'd52: pixel_from_row = row[11];
+        6'd53: pixel_from_row = row[10];
+        6'd54: pixel_from_row = row[9];
+        6'd55: pixel_from_row = row[8];
+        6'd56: pixel_from_row = row[7];
+        6'd57: pixel_from_row = row[6];
+        6'd58: pixel_from_row = row[5];
+        6'd59: pixel_from_row = row[4];
+        6'd60: pixel_from_row = row[3];
+        6'd61: pixel_from_row = row[2];
+        6'd62: pixel_from_row = row[1];
+        6'd63: pixel_from_row = row[0];
+        default: pixel_from_row = 1'b0;
+      endcase
+    end
+  endfunction
+
+  assign read_pixel = pixel_from_row(rows[read_y], read_x);
 
 endmodule
