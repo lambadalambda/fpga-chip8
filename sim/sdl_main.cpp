@@ -6,10 +6,12 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "Vtop.h"
@@ -24,6 +26,7 @@ static constexpr uint32_t kOffColor = 0xFF000000;  // ARGB black
 struct SimOpts {
   std::string rom_path;
   uint64_t cycles = 2000;
+  uint64_t frame_cycles = 2000;
   bool screenshot = false;
   std::string screenshot_path = "sim_sdl_build/screen.bmp";
 };
@@ -79,6 +82,11 @@ static SimOpts parse_args(int argc, char** argv) {
     if (has_prefix(arg, "--screenshot=")) {
       opts.screenshot = true;
       opts.screenshot_path = arg.substr(std::string("--screenshot=").size());
+      continue;
+    }
+    if (has_prefix(arg, "--frame-cycles=")) {
+      opts.frame_cycles = std::strtoull(
+          arg.substr(std::string("--frame-cycles=").size()).c_str(), nullptr, 10);
       continue;
     }
     positional.push_back(arg);
@@ -308,6 +316,7 @@ int main(int argc, char** argv) {
   Verilated::traceEverOn(false);
 
   SimOpts opts = parse_args(argc, argv);
+  if (opts.frame_cycles == 0) opts.frame_cycles = 1;
 
   bool use_sdl = !env_truthy("CHIP8_HEADLESS");
   bool sdl_init = false;
@@ -361,6 +370,7 @@ int main(int argc, char** argv) {
   top.clk = 0;
   top.reset = 1;
   top.key_state = 0;
+  top.vblank = 0;
   load_rom(&top, opts.rom_path);
 
   // Reset for a few cycles.
@@ -396,10 +406,24 @@ int main(int argc, char** argv) {
   }
 
   while (!quit) {
+    uint64_t cycles_to_vblank = 0;
+    using clock = std::chrono::steady_clock;
+    const auto vblank_period = std::chrono::duration_cast<clock::duration>(
+        std::chrono::duration<double>(1.0 / 60.0));
+    auto next_vblank = clock::now();
+
     for (uint64_t i = 0; i < batch && !quit; ++i) {
       if (use_sdl) {
         quit = poll_events(&key_state);
         if (quit) break;
+      }
+
+      bool do_vblank = (cycles_to_vblank == 0);
+      if (do_vblank && use_sdl) {
+        auto now = clock::now();
+        if (now < next_vblank) std::this_thread::sleep_until(next_vblank);
+        next_vblank += vblank_period;
+        render(&top, renderer, tex);  // draw right before vblank
       }
 
       uint16_t held = 0;
@@ -431,8 +455,11 @@ int main(int argc, char** argv) {
       }
       uint16_t effective_keys = static_cast<uint16_t>(key_state | held);
       top.key_state = effective_keys;
+      top.vblank = do_vblank ? 1 : 0;
       tick(&top);
+      top.vblank = 0;
       ++cycle;
+      cycles_to_vblank = do_vblank ? (opts.frame_cycles - 1) : (cycles_to_vblank - 1);
 
       if (top.key_wait && effective_keys == 0) {
         if (use_sdl) render(&top, renderer, tex);
