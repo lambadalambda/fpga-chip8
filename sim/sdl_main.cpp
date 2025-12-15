@@ -1,11 +1,12 @@
 // Simple SDL viewer for the Chip-8 core using a Verilator build of chip8_top.
-// Run via: SDL=1 make sim [SDL_CYCLES=2000 ROM=roms/<file>]
-// Default runs 2000 cycles, shows the display, then prompts to continue.
+// Run via: make sim [SDL_CYCLES=2000 ROM=roms/<file>]
+// Default runs 2000 cycles and prompts to continue.
 
 #include <SDL.h>
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -18,11 +19,13 @@
 static constexpr int kWidth = 64;
 static constexpr int kHeight = 32;
 static constexpr uint32_t kOnColor = 0xFFFFFFFF;   // ARGB white
-static constexpr uint32_t kOffColor = 0x000000FF;  // ARGB black
+static constexpr uint32_t kOffColor = 0xFF000000;  // ARGB black
 
 struct SimOpts {
   std::string rom_path;
   uint64_t cycles = 2000;
+  bool screenshot = false;
+  std::string screenshot_path = "sim_sdl_build/screen.bmp";
 };
 
 static int chip8_key_from_sdl(SDL_Keycode key) {
@@ -60,18 +63,36 @@ static bool is_number(const std::string& s) {
   return true;
 }
 
+static bool has_prefix(const std::string& s, const std::string& prefix) {
+  return s.size() >= prefix.size() && s.compare(0, prefix.size(), prefix) == 0;
+}
+
 static SimOpts parse_args(int argc, char** argv) {
   SimOpts opts;
-  if (argc >= 2) {
-    std::string first(argv[1]);
-    if (is_number(first)) {
-      opts.cycles = std::strtoull(first.c_str(), nullptr, 10);
+  std::vector<std::string> positional;
+  for (int i = 1; i < argc; ++i) {
+    std::string arg(argv[i]);
+    if (arg == "--screenshot") {
+      opts.screenshot = true;
+      continue;
+    }
+    if (has_prefix(arg, "--screenshot=")) {
+      opts.screenshot = true;
+      opts.screenshot_path = arg.substr(std::string("--screenshot=").size());
+      continue;
+    }
+    positional.push_back(arg);
+  }
+
+  if (positional.size() >= 1) {
+    if (is_number(positional[0])) {
+      opts.cycles = std::strtoull(positional[0].c_str(), nullptr, 10);
     } else {
-      opts.rom_path = first;
+      opts.rom_path = positional[0];
     }
   }
-  if (argc >= 3) {
-    opts.cycles = std::strtoull(argv[2], nullptr, 10);
+  if (positional.size() >= 2) {
+    opts.cycles = std::strtoull(positional[1].c_str(), nullptr, 10);
   }
   return opts;
 }
@@ -106,9 +127,8 @@ static void tick(Vtop* top) {
   top->eval();
 }
 
-static void render(Vtop* top, SDL_Renderer* renderer, SDL_Texture* tex) {
+static void fill_pixels(Vtop* top, uint32_t* pixels) {
   auto* r = top->rootp;
-  uint32_t pixels[kWidth * kHeight];
   for (int y = 0; y < kHeight; ++y) {
     uint64_t row = r->chip8_top__DOT__u_display__DOT__rows[y];
     for (int x = 0; x < kWidth; ++x) {
@@ -116,11 +136,84 @@ static void render(Vtop* top, SDL_Renderer* renderer, SDL_Texture* tex) {
       pixels[y * kWidth + x] = on ? kOnColor : kOffColor;
     }
   }
+}
+
+static void render(Vtop* top, SDL_Renderer* renderer, SDL_Texture* tex) {
+  uint32_t pixels[kWidth * kHeight];
+  fill_pixels(top, pixels);
 
   SDL_UpdateTexture(tex, nullptr, pixels, kWidth * sizeof(uint32_t));
   SDL_RenderClear(renderer);
   SDL_RenderCopy(renderer, tex, nullptr, nullptr);
   SDL_RenderPresent(renderer);
+}
+
+static void dump_bmp(Vtop* top, const std::string& path) {
+  uint32_t pixels[kWidth * kHeight];
+  fill_pixels(top, pixels);
+
+  std::ofstream out(path, std::ios::binary);
+  if (!out) {
+    std::perror(("Unable to write screenshot " + path).c_str());
+    return;
+  }
+
+  const uint32_t data_size = kWidth * kHeight * 4;
+  const uint32_t file_size = 14 + 40 + data_size;
+
+  auto write_u16 = [&](uint16_t v) {
+    out.put(static_cast<char>(v & 0xFF));
+    out.put(static_cast<char>((v >> 8) & 0xFF));
+  };
+  auto write_u32 = [&](uint32_t v) {
+    out.put(static_cast<char>(v & 0xFF));
+    out.put(static_cast<char>((v >> 8) & 0xFF));
+    out.put(static_cast<char>((v >> 16) & 0xFF));
+    out.put(static_cast<char>((v >> 24) & 0xFF));
+  };
+  auto write_i32 = [&](int32_t v) { write_u32(static_cast<uint32_t>(v)); };
+
+  // BITMAPFILEHEADER (14 bytes)
+  out.put('B');
+  out.put('M');
+  write_u32(file_size);
+  write_u16(0);
+  write_u16(0);
+  write_u32(14 + 40);
+
+  // BITMAPINFOHEADER (40 bytes)
+  write_u32(40);
+  write_i32(kWidth);
+  write_i32(kHeight);
+  write_u16(1);
+  write_u16(32);
+  write_u32(0);
+  write_u32(data_size);
+  write_i32(2835);
+  write_i32(2835);
+  write_u32(0);
+  write_u32(0);
+
+  // Pixels are stored bottom-up for BMP.
+  for (int y = kHeight - 1; y >= 0; --y) {
+    for (int x = 0; x < kWidth; ++x) {
+      uint32_t argb = pixels[y * kWidth + x];
+      uint8_t a = static_cast<uint8_t>((argb >> 24) & 0xFF);
+      uint8_t r = static_cast<uint8_t>((argb >> 16) & 0xFF);
+      uint8_t g = static_cast<uint8_t>((argb >> 8) & 0xFF);
+      uint8_t b = static_cast<uint8_t>(argb & 0xFF);
+      out.put(static_cast<char>(b));
+      out.put(static_cast<char>(g));
+      out.put(static_cast<char>(r));
+      out.put(static_cast<char>(a));
+    }
+  }
+
+  if (!out) {
+    std::cerr << "Failed writing screenshot: " << path << "\n";
+    return;
+  }
+  std::cout << "Wrote screenshot: " << path << "\n";
 }
 
 static bool poll_events(uint16_t* key_state) {
@@ -204,37 +297,64 @@ static int prompt_key(uint8_t reg) {
   }
 }
 
+static bool env_truthy(const char* name) {
+  const char* env = std::getenv(name);
+  if (!env || env[0] == '\0') return false;
+  return std::strcmp(env, "0") != 0 && std::strcmp(env, "false") != 0 &&
+         std::strcmp(env, "FALSE") != 0;
+}
+
 int main(int argc, char** argv) {
   Verilated::traceEverOn(false);
 
   SimOpts opts = parse_args(argc, argv);
 
-  if (SDL_Init(SDL_INIT_VIDEO) != 0) {
-    std::cerr << "SDL_Init failed: " << SDL_GetError() << "\n";
-    return 1;
+  bool use_sdl = !env_truthy("CHIP8_HEADLESS");
+  bool sdl_init = false;
+
+  SDL_Window* win = nullptr;
+  SDL_Renderer* renderer = nullptr;
+  SDL_Texture* tex = nullptr;
+
+  if (use_sdl) {
+    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+      std::cerr << "SDL_Init failed: " << SDL_GetError() << "\n";
+      use_sdl = false;
+    } else {
+      sdl_init = true;
+    }
   }
 
-  SDL_Window* win =
-      SDL_CreateWindow("Chip-8 SDL sim", SDL_WINDOWPOS_CENTERED,
-                       SDL_WINDOWPOS_CENTERED, 640, 320, SDL_WINDOW_RESIZABLE);
-  if (!win) {
-    std::cerr << "SDL_CreateWindow failed: " << SDL_GetError() << "\n";
-    return 1;
+  if (use_sdl) {
+    win = SDL_CreateWindow("Chip-8 SDL sim", SDL_WINDOWPOS_CENTERED,
+                           SDL_WINDOWPOS_CENTERED, 640, 320, SDL_WINDOW_RESIZABLE);
+    if (!win) {
+      std::cerr << "SDL_CreateWindow failed: " << SDL_GetError() << "\n";
+      use_sdl = false;
+    }
   }
 
-  SDL_Renderer* renderer =
-      SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
-  if (!renderer) {
-    std::cerr << "SDL_CreateRenderer failed: " << SDL_GetError() << "\n";
-    return 1;
+  if (use_sdl) {
+    renderer = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    if (!renderer) {
+      renderer = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+    }
+    if (!renderer) {
+      std::cerr << "SDL_CreateRenderer failed: " << SDL_GetError() << "\n";
+      use_sdl = false;
+    } else {
+      SDL_RenderSetLogicalSize(renderer, kWidth, kHeight);
+      tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
+                              SDL_TEXTUREACCESS_STREAMING, kWidth, kHeight);
+      if (!tex) {
+        std::cerr << "SDL_CreateTexture failed: " << SDL_GetError() << "\n";
+        use_sdl = false;
+      }
+    }
   }
-  SDL_RenderSetLogicalSize(renderer, kWidth, kHeight);
 
-  SDL_Texture* tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
-                                       SDL_TEXTUREACCESS_STREAMING, kWidth, kHeight);
-  if (!tex) {
-    std::cerr << "SDL_CreateTexture failed: " << SDL_GetError() << "\n";
-    return 1;
+  if (!use_sdl) {
+    std::cout << "Running headless (no SDL window)\n";
   }
 
   Vtop top;
@@ -254,16 +374,21 @@ int main(int argc, char** argv) {
   uint64_t held_key_delay = held_key_delay_from_env();
   uint64_t held_key_len = held_key_len_from_env();
   uint64_t cycle = 0;
+  int held_key = -1;
+  if (held_key_mask) {
+    for (int i = 0; i < 16; ++i) {
+      if (held_key_mask & (1u << i)) held_key = i;
+    }
+  }
+
+  bool held_pulse_active = false;
+  uint64_t held_pulse_remaining = 0;
 
   if (held_key_mask) {
-    int key = -1;
-    for (int i = 0; i < 16; ++i) {
-      if (held_key_mask & (1u << i)) key = i;
-    }
-    std::cout << "Auto key: 0x" << std::hex << key << std::dec;
-    if (held_key_delay) std::cout << " (starts after " << held_key_delay << " cycles)";
+    std::cout << "Auto key: 0x" << std::hex << held_key << std::dec;
+    if (held_key_delay) std::cout << " (after " << held_key_delay << " cycles)";
     if (held_key_len) {
-      std::cout << " (duration " << held_key_len << " cycles)";
+      std::cout << " (tap on SKP, " << held_key_len << " cycles)";
     } else {
       std::cout << " (held)";
     }
@@ -272,13 +397,36 @@ int main(int argc, char** argv) {
 
   while (!quit) {
     for (uint64_t i = 0; i < batch && !quit; ++i) {
-      quit = poll_events(&key_state);
-      if (quit) break;
+      if (use_sdl) {
+        quit = poll_events(&key_state);
+        if (quit) break;
+      }
 
       uint16_t held = 0;
       if (held_key_mask && cycle >= held_key_delay) {
-        if (held_key_len == 0 || cycle < held_key_delay + held_key_len) {
+        if (held_key_len == 0) {
           held = held_key_mask;
+        } else if (held_pulse_active) {
+          held = held_key_mask;
+          if (held_pulse_remaining > 0) --held_pulse_remaining;
+          if (held_pulse_remaining == 0) held_pulse_active = false;
+        } else {
+          // Tap mode: press the key for held_key_len cycles, starting the first time the core
+          // checks for it via Ex9E (SKP). This avoids deadlocking on key-release routines.
+          auto* r = top.rootp;
+          uint8_t state = r->chip8_top__DOT__u_cpu__DOT__state;
+          uint16_t instr = r->chip8_top__DOT__u_cpu__DOT__instr;
+          if (state == 2 && (instr & 0xF0FF) == 0xE09E) {
+            uint8_t x = static_cast<uint8_t>((instr >> 8) & 0x0F);
+            uint8_t vx = r->chip8_top__DOT__u_cpu__DOT__V[x];
+            if ((vx & 0x0F) == held_key) {
+              held_pulse_active = true;
+              held_pulse_remaining = held_key_len;
+              held = held_key_mask;
+              if (held_pulse_remaining > 0) --held_pulse_remaining;
+              if (held_pulse_remaining == 0) held_pulse_active = false;
+            }
+          }
         }
       }
       uint16_t effective_keys = static_cast<uint16_t>(key_state | held);
@@ -287,8 +435,8 @@ int main(int argc, char** argv) {
       ++cycle;
 
       if (top.key_wait && effective_keys == 0) {
-        render(&top, renderer, tex);
-        int k = prompt_key(static_cast<uint8_t>(top.key_wait_reg));
+        if (use_sdl) render(&top, renderer, tex);
+        int k = held_key_mask ? held_key : prompt_key(static_cast<uint8_t>(top.key_wait_reg));
         if (k < 0) {
           quit = true;
           break;
@@ -300,7 +448,15 @@ int main(int argc, char** argv) {
       }
     }
 
-    render(&top, renderer, tex);
+    if (use_sdl) render(&top, renderer, tex);
+    if (opts.screenshot) dump_bmp(&top, opts.screenshot_path);
+
+    {
+      auto* r = top.rootp;
+      uint32_t pc = r->chip8_top__DOT__u_cpu__DOT__PC;
+      uint16_t instr = r->chip8_top__DOT__u_cpu__DOT__instr;
+      std::cout << "PC=0x" << std::hex << pc << " instr=0x" << instr << std::dec << "\n";
+    }
 
     if (quit) break;
 
@@ -317,9 +473,9 @@ int main(int argc, char** argv) {
     }
   }
 
-  SDL_DestroyTexture(tex);
-  SDL_DestroyRenderer(renderer);
-  SDL_DestroyWindow(win);
-  SDL_Quit();
+  if (tex) SDL_DestroyTexture(tex);
+  if (renderer) SDL_DestroyRenderer(renderer);
+  if (win) SDL_DestroyWindow(win);
+  if (sdl_init) SDL_Quit();
   return 0;
 }
