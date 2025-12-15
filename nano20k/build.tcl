@@ -1,0 +1,29 @@
+set script_dir [file dirname [file normalize [info script]]]
+set root_dir [file normalize [file join $script_dir ".."]]
+
+set_device GW2AR-LV18QN88C8/I7 -device_version C
+
+# HDMI IP / helpers (from hdmi_example; kept as-is)
+add_file -type verilog [file join $root_dir hdmi_example/src/dvi_tx/dvi_tx.v]
+add_file -type verilog [file join $root_dir hdmi_example/src/gowin_rpll/TMDS_rPLL.v]
+add_file -type verilog [file join $root_dir hdmi_example/src/key_led_ctrl.v]
+add_file -type verilog [file join $root_dir hdmi_example/src/testpattern.v]
+add_file -type cst [file join $root_dir hdmi_example/src/hdmi.cst]
+add_file -type sdc [file join $root_dir hdmi_example/src/nano_20k_video.sdc]
+
+# Chip-8 core
+add_file -type verilog [file join $root_dir src/cpu.v]
+add_file -type verilog [file join $root_dir src/display.v]
+
+# Generated memory with hardcoded ROM.
+add_file -type verilog [file join $root_dir build/nano20k/chip8_memory_rom.v]
+
+# Top
+add_file -type verilog [file join $root_dir nano20k/src/chip8_hdmi_top.v]
+
+set_option -synthesis_tool gowinsynthesis
+set_option -top_module chip8_hdmi_top
+set_option -verilog_std sysv2017
+set_option -output_base_name chip8_nano20k
+
+run all
