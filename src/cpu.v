@@ -2,6 +2,7 @@ module cpu (
   input clk,
   input reset,
   input wire [15:0] key_state,
+  input wire vblank,
   output reg[11:0] mem_addr,
   input wire[7:0] mem_read,
   output reg mem_we,
@@ -61,6 +62,7 @@ module cpu (
   localparam S_LOAD_REGS     = 4'd8;
   localparam S_STORE_BCD     = 4'd9;
   localparam S_WAIT_KEY      = 4'd10;
+  localparam S_WAIT_VBLANK   = 4'd11;
 
   reg [3:0] state;
 
@@ -271,9 +273,13 @@ module cpu (
                 draw_row <= 0;
                 draw_collision <= 0;
                 pc_after <= pc_next;
-                mem_addr <= I;
-                state <= S_DRAW_FETCH;
-                ram_wait <= 1;
+                if(vblank) begin
+                  mem_addr <= I;
+                  state <= S_DRAW_FETCH;
+                  ram_wait <= 1;
+                end else begin
+                  state <= S_WAIT_VBLANK;
+                end
                 advance_pc = 1'b0;
               end
 
@@ -402,6 +408,14 @@ module cpu (
 
           S_DRAW_FETCH: begin
             state <= S_DRAW_APPLY;
+          end
+
+          S_WAIT_VBLANK: begin
+            if(vblank) begin
+              mem_addr <= I;
+              state <= S_DRAW_FETCH;
+              ram_wait <= 1;
+            end
           end
           
           S_STORE_REGS: begin

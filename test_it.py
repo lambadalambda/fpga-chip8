@@ -6,6 +6,8 @@ async def reset_and_start(dut):
     cocotb.start_soon(Clock(dut.clk, 2, unit="ns").start())
     if hasattr(dut, "key_state"):
         dut.key_state.value = 0
+    if hasattr(dut, "vblank"):
+        dut.vblank.value = 0
     dut.reset.value = 1
     await tick(dut, 2)
     dut.reset.value = 0
@@ -29,6 +31,14 @@ def read_pixel(dut, x, y):
 def write_opcode(ram, addr, opcode):
     ram[addr].value = (opcode >> 8) & 0xFF
     ram[addr + 1].value = opcode & 0xFF
+
+async def pulse_vblank(dut, n=1):
+    if not hasattr(dut, "vblank"):
+        raise OSError("vblank not implemented yet")
+    for _ in range(n):
+        dut.vblank.value = 1
+        await tick(dut, 1)
+        dut.vblank.value = 0
 
 @cocotb.test()
 async def test_reset(dut):
@@ -85,6 +95,8 @@ async def test_annn(dut):
 async def test_dxyn_draw_and_collision(dut):
     if not hasattr(dut.u_display, "rows"):
         raise OSError("display memory not implemented yet")
+    if not hasattr(dut, "vblank"):
+        raise OSError("vblank not implemented yet")
 
     ram = dut.u_mem.ram
 
@@ -109,6 +121,9 @@ async def test_dxyn_draw_and_collision(dut):
     dut.u_cpu.V[3].value = 10  # VY
 
     # First draw: expect pixels set, no collision (VF = 0).
+    await tick(dut, 50)
+    assert int(dut.u_cpu.PC.value) == 0x200
+    await pulse_vblank(dut)
     await run_until_pc(dut, 0x202)
     assert int(dut.u_cpu.V[15].value) == 0
 
@@ -122,10 +137,46 @@ async def test_dxyn_draw_and_collision(dut):
             assert read_pixel(dut, x, y) == int((x, y) in expected_on)
 
     # Second draw: same sprite/location, pixels XOR back off and VF is set to 1.
+    await tick(dut, 50)
+    assert int(dut.u_cpu.PC.value) == 0x202
+    await pulse_vblank(dut)
     await run_until_pc(dut, 0x204)
     assert int(dut.u_cpu.V[15].value) == 1
     for coords in expected_on:
         assert read_pixel(dut, *coords) == 0
+
+@cocotb.test()
+async def test_dxyn_waits_for_vblank(dut):
+    if not hasattr(dut.u_display, "rows"):
+        raise OSError("display memory not implemented yet")
+    if not hasattr(dut, "vblank"):
+        raise OSError("vblank not implemented yet")
+
+    ram = dut.u_mem.ram
+    for i in range(32):
+        dut.u_display.rows[i].value = 0
+
+    write_opcode(ram, 0x200, 0xD011)  # draw 1-byte sprite at (V0, V1)
+    write_opcode(ram, 0x202, 0x6201)  # V2 = 1 (should not execute until after draw)
+
+    sprite_base = 0x300
+    ram[sprite_base].value = 0b10000000
+
+    await reset_and_start(dut)
+    dut.u_cpu.I.value = sprite_base
+    dut.u_cpu.V[0].value = 0  # x
+    dut.u_cpu.V[1].value = 0  # y
+    dut.u_cpu.V[2].value = 0
+
+    await tick(dut, 50)
+    assert int(dut.u_cpu.PC.value) == 0x200
+    assert int(dut.u_cpu.V[2].value) == 0
+    assert read_pixel(dut, 0, 0) == 0
+
+    await pulse_vblank(dut)
+    await run_until_pc(dut, 0x204)
+    assert read_pixel(dut, 0, 0) == 1
+    assert int(dut.u_cpu.V[2].value) == 1
 
 @cocotb.test()
 async def test_3xnn_skip_if_equal(dut):

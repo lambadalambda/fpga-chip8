@@ -2,6 +2,7 @@ module chip8_top(
   input clk,
   input reset,
   input [15:0] key_state,
+  input vblank,
   output key_wait,
   output [3:0] key_wait_reg
 );
@@ -22,6 +23,7 @@ module chip8_top(
     .clk(clk),
     .reset(reset),
     .key_state(key_state),
+    .vblank(vblank),
     .mem_read(mem_read),
     .mem_addr(mem_addr),
     .mem_we(mem_we),
