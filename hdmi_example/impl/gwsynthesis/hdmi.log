@@ -1,0 +1,43 @@
+GowinSynthesis start
+Running parser ...
+Analyzing Verilog file '/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/dvi_tx/dvi_tx.v'
+Analyzing Verilog file '/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/gowin_rpll/TMDS_rPLL.v'
+Analyzing Verilog file '/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/key_led_ctrl.v'
+Analyzing Verilog file '/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/testpattern.v'
+Analyzing Verilog file '/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/video_top.v'
+Undeclared symbol 'I_rst_n', assumed default net type 'wire'("/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/video_top.v":38)
+WARN  (EX3628) : Redeclaration of ANSI port 'running' is not allowed("/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/video_top.v":43)
+WARN  (EX3638) : 'I_rst_n' is already implicitly declared on line 38("/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/video_top.v":44)
+WARN  (EX2830) : Data object 'KEY_sync' is already declared("/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/video_top.v":47)
+Previous declaration of 'KEY_sync' is from here("/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/video_top.v":40)
+WARN  (EX3671) : Second declaration of 'KEY_sync' is ignored("/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/video_top.v":47)
+Compiling module 'video_top'("/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/video_top.v":24)
+Compiling module 'testpattern'("/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/testpattern.v":20)
+WARN  (EX3791) : Expression size 96 truncated to fit in target size 24("/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/testpattern.v":335)
+Compiling module 'TMDS_rPLL'("/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/gowin_rpll/TMDS_rPLL.v":9)
+Compiling module 'DVI_TX_Top'("/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/dvi_tx/dvi_tx.v":1072)
+Compiling module '**'("/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/dvi_tx/dvi_tx.v":1071)
+Compiling module 'key_led_ctrl'("/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/key_led_ctrl.v":1)
+WARN  (EX3791) : Expression size 4 truncated to fit in target size 3("/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/key_led_ctrl.v":38)
+WARN  (EX3791) : Expression size 32 truncated to fit in target size 3("/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/key_led_ctrl.v":48)
+WARN  (EX3791) : Expression size 32 truncated to fit in target size 5("/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/key_led_ctrl.v":65)
+NOTE  (EX0101) : Current top module is "video_top"
+[5%] Running netlist conversion ...
+Running device independent optimization ...
+[10%] Optimizing Phase 0 completed
+[15%] Optimizing Phase 1 completed
+[25%] Optimizing Phase 2 completed
+Running inference ...
+[30%] Inferring Phase 0 completed
+[40%] Inferring Phase 1 completed
+[50%] Inferring Phase 2 completed
+[55%] Inferring Phase 3 completed
+Running technical mapping ...
+[60%] Tech-Mapping Phase 0 completed
+[65%] Tech-Mapping Phase 1 completed
+[75%] Tech-Mapping Phase 2 completed
+[80%] Tech-Mapping Phase 3 completed
+[90%] Tech-Mapping Phase 4 completed
+[95%] Generate netlist file "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/impl/gwsynthesis/hdmi.vg" completed
+[100%] Generate report file "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/impl/gwsynthesis/hdmi_syn.rpt.html" completed
+GowinSynthesis finish

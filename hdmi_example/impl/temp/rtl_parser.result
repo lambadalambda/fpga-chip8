@@ -1,0 +1,54 @@
+[
+ {
+  "InstFile" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/video_top.v",
+  "InstLine" : 24,
+  "InstName" : "video_top",
+  "ModuleFile" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/video_top.v",
+  "ModuleLine" : 24,
+  "ModuleName" : "video_top",
+  "SubInsts" : [
+   {
+    "InstFile" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/video_top.v",
+    "InstLine" : 106,
+    "InstName" : "testpattern_inst",
+    "ModuleFile" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/testpattern.v",
+    "ModuleLine" : 20,
+    "ModuleName" : "testpattern"
+   },
+   {
+    "InstFile" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/video_top.v",
+    "InstLine" : 147,
+    "InstName" : "u_tmds_rpll",
+    "ModuleFile" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/gowin_rpll/TMDS_rPLL.v",
+    "ModuleLine" : 9,
+    "ModuleName" : "TMDS_rPLL"
+   },
+   {
+    "InstFile" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/video_top.v",
+    "InstLine" : 164,
+    "InstName" : "DVI_TX_Top_inst",
+    "ModuleFile" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/dvi_tx/dvi_tx.v",
+    "ModuleLine" : 1072,
+    "ModuleName" : "DVI_TX_Top",
+    "SubInsts" : [
+     {
+      "InstFile" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/dvi_tx/dvi_tx.v",
+      "InstLine" : 1103,
+      "InstName" : "rgb2dvi_inst",
+      "ModuleFile" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/dvi_tx/dvi_tx.v",
+      "ModuleLine" : 10,
+      "ModuleName" : "~rgb2dvi.DVI_TX_Top"
+     }
+    ]
+   },
+   {
+    "InstFile" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/video_top.v",
+    "InstLine" : 181,
+    "InstName" : "key_led_ctrl_inst",
+    "ModuleFile" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/key_led_ctrl.v",
+    "ModuleLine" : 1,
+    "ModuleName" : "key_led_ctrl"
+   }
+  ]
+ }
+]

@@ -1,0 +1,33 @@
+{
+ "Device" : "GW2AR-18C",
+ "Files" : [
+  {
+   "Path" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/dvi_tx/dvi_tx.v",
+   "Type" : "verilog"
+  },
+  {
+   "Path" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/gowin_rpll/TMDS_rPLL.v",
+   "Type" : "verilog"
+  },
+  {
+   "Path" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/key_led_ctrl.v",
+   "Type" : "verilog"
+  },
+  {
+   "Path" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/testpattern.v",
+   "Type" : "verilog"
+  },
+  {
+   "Path" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/src/video_top.v",
+   "Type" : "verilog"
+  }
+ ],
+ "IncludePath" : [
+
+ ],
+ "LoopLimit" : 2000,
+ "ResultFile" : "/Users/lainsoykaf/repos/TangNano-20K-example/hdmi/impl/temp/rtl_parser.result",
+ "Top" : "",
+ "VerilogStd" : "verilog_2001",
+ "VhdlStd" : "vhdl_93"
+}
