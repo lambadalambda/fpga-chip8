@@ -55,7 +55,10 @@ module chip8_top(
     .draw_y(disp_draw_y),
     .draw_byte(disp_draw_byte),
     .draw_collision(disp_draw_collision),
-    .row_read(disp_row_read)
+    .row_read(disp_row_read),
+    .read_x(6'd0),
+    .read_y(5'd0),
+    .read_pixel()
   );
 
 endmodule

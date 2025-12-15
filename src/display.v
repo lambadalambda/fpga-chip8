@@ -9,12 +9,19 @@ module chip8_display(
   input [7:0] draw_byte,
   output reg draw_collision,
 
-  output [63:0] row_read
+  output [63:0] row_read,
+
+  // Read a single pixel for video output.
+  input [5:0] read_x,
+  input [4:0] read_y,
+  output read_pixel
 );
 
   reg [63:0] rows [0:31] /* verilator public_flat_rw */;
 
   assign row_read = rows[draw_y];
+  wire [5:0] read_bit = 6'd63 - read_x;
+  assign read_pixel = rows[read_y][read_bit];
 
   integer i;
   always @(posedge clk) begin
