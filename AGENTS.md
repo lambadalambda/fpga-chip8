@@ -33,3 +33,6 @@
 - History uses short, capitalized summaries (`Skeleton`, `First opcode`); keep titles under ~72 chars and present tense, with optional detail in the body.
 - In PRs, describe the opcode/feature touched, affected modules, ROMs used, and verification steps (commands run, tests added).
 - Link issues and add screenshots or waveforms for tricky changes; note new dependencies or build flags.
+
+## Dev Logs
+- For non-trivial debugging/bring-up work (especially simulator ↔ FPGA differences), add a section to `devlog.md` describing: symptom, expected behavior, likely root cause, what changed, and how it was verified.
