@@ -112,6 +112,31 @@ module chip8_hdmi_top (
   wire [15:0] key_state = 16'h0000;
   wire vblank = vs_pos;  // 1-cycle pulse at ~60Hz
 
+  // Aspect toggle (square pixels vs 4:3-stretched pixels).
+  // Use the on-board key (S2, wired to I_key) and apply the change on vblank so it doesn't
+  // change mid-frame.
+  reg [1:0] mode_key_sync;
+  wire mode_key_pos = mode_key_sync[0] & ~mode_key_sync[1];
+  reg aspect_4_3;
+  reg aspect_toggle_pending;
+
+  always @(posedge pix_clk or negedge hdmi4_rst_n) begin
+    if (!hdmi4_rst_n) begin
+      mode_key_sync <= 2'b00;
+      aspect_4_3 <= 1'b0;
+      aspect_toggle_pending <= 1'b0;
+    end else begin
+      mode_key_sync <= {mode_key_sync[0], I_key};
+      if (mode_key_pos) begin
+        aspect_toggle_pending <= 1'b1;
+      end
+      if (vblank && aspect_toggle_pending) begin
+        aspect_4_3 <= ~aspect_4_3;
+        aspect_toggle_pending <= 1'b0;
+      end
+    end
+  end
+
   // NOTE: The CHIP-8 CPU reset is synchronous. Our pixel clock only starts once the PLL
   // locks and the clock divider is released, so a raw reset based on `hdmi4_rst_n` would
   // deassert before the CPU ever sees a clock edge. Hold reset high for a few pix_clk
@@ -174,22 +199,45 @@ module chip8_hdmi_top (
 
   // ------------------------------------------------------------
   // Display / pixel mapping
-  // Scale 64x32 CHIP-8 up by 16x: 1024x512, centered in 1280x720.
-  localparam [11:0] kXStart = 12'd128;
-  localparam [11:0] kXEnd   = 12'd1152;  // 128 + 1024
-  localparam [11:0] kYStart = 12'd104;
-  localparam [11:0] kYEnd   = 12'd616;   // 104 + 512
+  // Two display modes:
+  // - Square pixels: 16x16 scaling (1024x512), centered in 1280x720.
+  // - 4:3 mode: non-square pixels (14x21 scaling = 896x672), centered in 1280x720.
+  localparam [11:0] kSqXStart = 12'd128;
+  localparam [11:0] kSqXEnd   = 12'd1152;  // 128 + 1024
+  localparam [11:0] kSqYStart = 12'd104;
+  localparam [11:0] kSqYEnd   = 12'd616;   // 104 + 512
 
-  wire in_chip_region =
-      (active_x >= kXStart) && (active_x < kXEnd) &&
-      (active_y >= kYStart) && (active_y < kYEnd);
+  localparam [11:0] k43XStart = 12'd192;
+  localparam [11:0] k43XEnd   = 12'd1088;  // 192 + 896
+  localparam [11:0] k43YStart = 12'd24;
+  localparam [11:0] k43YEnd   = 12'd696;   // 24 + 672
+  localparam [7:0]  k43XScale = 8'd14;
+  localparam [7:0]  k43YScale = 8'd21;
+
+  wire in_chip_sq =
+      (active_x >= kSqXStart) && (active_x < kSqXEnd) &&
+      (active_y >= kSqYStart) && (active_y < kSqYEnd);
+
+  wire in_chip_43 =
+      (active_x >= k43XStart) && (active_x < k43XEnd) &&
+      (active_y >= k43YStart) && (active_y < k43YEnd);
+
+  wire in_chip_region = aspect_4_3 ? in_chip_43 : in_chip_sq;
 
   // NOTE: Use explicit bit slices instead of shifts so synthesis can't accidentally
   // narrow intermediates and cause wrap/duplication artifacts.
-  wire [11:0] chip_x_off = active_x - kXStart;  // 0..1023 when in_chip_region
-  wire [11:0] chip_y_off = active_y - kYStart;  // 0..511 when in_chip_region
-  wire [5:0] chip_x = in_chip_region ? chip_x_off[9:4] : 6'd0;
-  wire [4:0] chip_y = in_chip_region ? chip_y_off[8:4] : 5'd0;
+  wire [11:0] chip_x_off_sq = active_x - kSqXStart;  // 0..1023 when in_chip_sq
+  wire [11:0] chip_y_off_sq = active_y - kSqYStart;  // 0..511 when in_chip_sq
+  wire [5:0] chip_x_sq = chip_x_off_sq[9:4];
+  wire [4:0] chip_y_sq = chip_y_off_sq[8:4];
+
+  wire [11:0] chip_x_off_43 = active_x - k43XStart;  // 0..895 when in_chip_43
+  wire [11:0] chip_y_off_43 = active_y - k43YStart;  // 0..671 when in_chip_43
+  wire [5:0] chip_x_43 = chip_x_off_43 / k43XScale;
+  wire [4:0] chip_y_43 = chip_y_off_43 / k43YScale;
+
+  wire [5:0] chip_x = in_chip_region ? (aspect_4_3 ? chip_x_43 : chip_x_sq) : 6'd0;
+  wire [4:0] chip_y = in_chip_region ? (aspect_4_3 ? chip_y_43 : chip_y_sq) : 5'd0;
 
   wire disp_pixel_on;
 
@@ -282,14 +330,25 @@ module chip8_hdmi_top (
 
   // Debug: draw a red border around the CHIP-8 region so we can validate the coordinate mapping.
   localparam [11:0] kChipBorder = 12'd2;
-  wire chip_border_on = tp_de_in && (
-    ((active_x >= kXStart) && (active_x < kXEnd) &&
-      ((active_y >= kYStart) && (active_y < (kYStart + kChipBorder)) ||
-       (active_y >= (kYEnd - kChipBorder)) && (active_y < kYEnd))) ||
-    ((active_y >= kYStart) && (active_y < kYEnd) &&
-      ((active_x >= kXStart) && (active_x < (kXStart + kChipBorder)) ||
-       (active_x >= (kXEnd - kChipBorder)) && (active_x < kXEnd)))
+  wire chip_border_on_sq = tp_de_in && (
+    ((active_x >= kSqXStart) && (active_x < kSqXEnd) &&
+      ((active_y >= kSqYStart) && (active_y < (kSqYStart + kChipBorder)) ||
+       (active_y >= (kSqYEnd - kChipBorder)) && (active_y < kSqYEnd))) ||
+    ((active_y >= kSqYStart) && (active_y < kSqYEnd) &&
+      ((active_x >= kSqXStart) && (active_x < (kSqXStart + kChipBorder)) ||
+       (active_x >= (kSqXEnd - kChipBorder)) && (active_x < kSqXEnd)))
   );
+
+  wire chip_border_on_43 = tp_de_in && (
+    ((active_x >= k43XStart) && (active_x < k43XEnd) &&
+      ((active_y >= k43YStart) && (active_y < (k43YStart + kChipBorder)) ||
+       (active_y >= (k43YEnd - kChipBorder)) && (active_y < k43YEnd))) ||
+    ((active_y >= k43YStart) && (active_y < k43YEnd) &&
+      ((active_x >= k43XStart) && (active_x < (k43XStart + kChipBorder)) ||
+       (active_x >= (k43XEnd - kChipBorder)) && (active_x < k43XEnd)))
+  );
+
+  wire chip_border_on = aspect_4_3 ? chip_border_on_43 : chip_border_on_sq;
 
   // Debug status squares (top-left of active region, inside the green border):
   // All debug squares are drawn as an outline when inactive and filled when active.
