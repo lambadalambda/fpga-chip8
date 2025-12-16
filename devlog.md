@@ -90,3 +90,227 @@ This keeps the mapping stable and avoids accidental narrowing.
 - Hardware check: `roms/1-chip8-logo.ch8` and `roms/heart_monitor.ch8` render correctly via HDMI on the
   Tang Nano 20K after the change.
 
+---
+
+## Open-source (Apicula) bitstream build for Tang Nano 20K
+
+## Symptom
+
+I wanted to build a `.fs` bitstream for the Tang Nano 20K using the open toolchain:
+
+- `yosys` + `synth_gowin`
+- `nextpnr-himbaechel-gowin` (via `yowasp-nextpnr-himbaechel-gowin`)
+- `gowin_pack` (Apicula)
+
+Initial attempts failed during place-and-route, even though Yosys synthesis succeeded.
+
+## What we expected
+
+Running `make nano20k_apicula` should:
+
+1. Generate a ROM-initialized `chip8_memory` Verilog module for the chosen CHIP‑8 ROM.
+2. Synthesize `chip8_hdmi_top` to a Gowin JSON netlist.
+3. Place-and-route with pin constraints for the Nano 20K.
+4. Pack to `build/nano20k_apicula/chip8_nano20k.fs`.
+
+## The likely root causes
+
+There were a few separate issues:
+
+1. **Encrypted DVI IP**
+   - `hdmi_example/src/dvi_tx/dvi_tx.v` is protected with `` `pragma protect `` (encrypted).
+   - Yosys can’t parse this format, so the open toolchain cannot use it.
+
+2. **SDC incompatibilities**
+   - The `nano_20k_video.sdc` file is written for Gowin’s tools and contains `//` comments and
+     `create_clock -waveform ...`.
+   - The generic SDC parser in nextpnr does not accept those constructs.
+
+3. **Pin constraints didn’t cover TMDS _n pins**
+   - The Gowin `.cst` in `hdmi_example/src/hdmi.cst` assigns LVDS pairs with `IO_LOC "sig_p" p,n;`.
+   - nextpnr treats `O_tmds_*_n` as separate top-level ports and requires them to be constrained
+     explicitly, so the `_n` outputs were reported as unconstrained.
+
+## What we changed
+
+### 1) Use an unencrypted DVI netlist for the Apicula flow
+
+For the very first open-toolchain attempt, the build used:
+
+- `hdmi_example/src/dvi_tx/dvi_tx.vo` (post-PnR simulation model, but plain Verilog)
+
+This avoids the encrypted `dvi_tx.v` while keeping the same top-level `DVI_TX_Top` interface.
+
+**Update:** this was later replaced by a fully open TMDS transmitter (`dvi_tx_open` + `tmds_channel`)
+because the `.vo` path produced a valid 720p mode but still wasn’t a great foundation for real video.
+See the next section.
+
+### 2) Add a nextpnr-friendly constraints file
+
+Added `nano20k/hdmi_nextpnr.cst` with explicit pin assignments for:
+
+- `O_tmds_clk_p` and `O_tmds_clk_n`
+- `O_tmds_data_p[2:0]` and `O_tmds_data_n[2:0]`
+
+plus `I_clk/I_rst/I_key`, `running`, and the LEDs.
+
+### 3) Skip SDC by default in the Apicula flow
+
+The Apicula makefile does not pass an SDC file unless `SDC=...` is provided, because the Gowin-provided
+SDC isn’t compatible with nextpnr’s parser.
+
+## Verification
+
+- `make nano20k_apicula` produces `build/nano20k_apicula/chip8_nano20k.fs` without errors.
+
+---
+
+## Replace encrypted DVI_TX IP with an open TMDS transmitter
+
+## Symptom
+
+With the open Apicula flow, the board would produce a **valid 720p signal** (the monitor locked),
+but the screen stayed **solid black**.
+
+This is different from “no signal”: it means the TMDS clock and sync/control periods are at least
+good enough for the display to recognize the mode.
+
+## The trap: “unencrypted” doesn’t mean “synthesizable”
+
+The Gowin HDMI example uses the vendor `DVI_TX_Top` IP. In this repo, that IP exists as:
+
+- `hdmi_example/src/dvi_tx/dvi_tx.v` — encrypted with `` `pragma protect `` (Yosys cannot parse it).
+- `hdmi_example/src/dvi_tx/dvi_tx.vo` — a **post-PnR simulation model** (plain Verilog).
+
+For the first Apicula attempt, we fed Yosys the `.vo` file so the design would build.
+
+That “works” in the sense that it compiles, but it is not a great foundation:
+
+- A `.vo` is a *structural simulation netlist*, not the original RTL.
+- It can contain vendor-specific modeling assumptions and a structure that synthesis tools don’t
+  necessarily optimize/retime the way the original implementation expects.
+- So you can end up with “partial success” (sync works) but broken video data.
+
+## Fix: use an open TMDS encoder + serializer
+
+Instead of trying to reuse the vendor DVI IP, we switched to the same style the Apicula DVI example
+uses:
+
+- `nano20k/src/tmds_channel.v`: open TMDS encoder (control + video periods)
+- `nano20k/src/dvi_tx_open.v`: three encoders (B/G/R), three `OSER10` serializers, and a `TLVDS_OBUF`
+  array for the clock + 3 data lanes.
+
+The Nano 20K top now instantiates `dvi_tx_open` directly, fed by:
+
+- the existing 720p timing (`testpattern` → `tp_*`),
+- our CHIP‑8-generated RGB (`vid_r/g/b`),
+- and the existing PLL clocks (`pix_clk` and `serial_clk`).
+
+This eliminates both the encrypted IP and the `.vo` workaround.
+
+## Verification
+
+- `make nano20k_apicula` produces an `.fs` bitstream.
+
+---
+
+## CHIP-8 core didn’t start on hardware (synchronous reset + PLL clock start)
+
+## Symptom
+
+After the Apicula bitstream started producing a stable 720p signal, I added debug overlays to the HDMI
+output so we could tell what was happening:
+
+- Green border around the screen: “TMDS pipeline is alive, pixels are making it to the monitor.”
+- Red border around the CHIP‑8 region: “active_x/active_y mapping is sane.”
+- Small status squares: “did we ever clear/draw, and did the CPU ever fetch specific ROM bytes?”
+
+On hardware, the borders showed up reliably, but CHIP‑8 content stayed blank. The status squares were
+very telling:
+
+- Only the `0x200` ROM byte square ever filled.
+- The `0x201` square never filled.
+- The “saw clear” / “saw draw” squares never filled.
+
+So: the HDMI path worked, but the **CPU looked stuck** (or not running at all).
+
+This also explains why earlier attempts looked like “just a black screen”: our video generator draws
+black unless the CPU actually renders something, so “valid HDMI mode but black pixels” is ambiguous
+without a known-good overlay or test pattern.
+
+## What we expected
+
+All our ROMs start at `0x200` and the first instruction is usually `00E0` (clear):
+
+- Fetch should read `mem[0x200]` then `mem[0x201]`.
+- The CPU should assert `disp_clear` very early.
+- Later, `DXYN` should assert `disp_draw_we` as sprites are drawn.
+
+So, even if the ROM is wrong, we should at least see both `0x200` and `0x201` observed on the memory
+bus, and we should see “saw clear”.
+
+## The root cause
+
+The key detail: **the CPU reset is synchronous**.
+
+In `src/cpu.v`, reset is only sampled in the `always @(posedge clk)` block. That means “reset was high
+at some time” doesn’t matter unless it was high **on an actual clock edge**.
+
+On the Nano 20K HDMI design:
+
+- `pix_clk` comes from a PLL + clock divider.
+- `hdmi4_rst_n = I_rst_n & pll_lock`.
+- Before `pll_lock` is true, the divider is held in reset and `pix_clk` isn’t running yet.
+
+So with the original wiring:
+
+- We drove `.reset(~hdmi4_rst_n)` into the CPU.
+- `hdmi4_rst_n` deasserted as soon as the PLL locked.
+- But at that point, the CPU may have **missed seeing reset asserted on a clock edge**, because
+  `pix_clk` was not yet producing usable edges while reset was high.
+
+Result: the CPU can power up in a random state (PC/state machine/ram_wait/etc.), and in our case it
+looked like it never progressed through the normal fetch/decode path (hence “only 0x200 observed” and
+never clearing/drawing).
+
+This is a classic FPGA bring-up mismatch:
+
+- In simulation, the clock starts at time 0 and reset is applied deterministically → it always boots.
+- On hardware, clocks can start late (PLL lock), while logic still has indeterminate power-up state →
+  a *synchronous* reset must be held until after the clock is running.
+
+## What we changed (the fix)
+
+In `nano20k/src/chip8_hdmi_top.v` I added a tiny reset-stretcher:
+
+- An 8-bit counter loaded when `hdmi4_rst_n` is released.
+- While the counter is non-zero, `cpu_reset` stays high.
+- After ~64 `pix_clk` cycles, `cpu_reset` deasserts and the CPU begins executing.
+
+This guarantees the CPU sees reset asserted on real `pix_clk` edges and always starts from the known
+state (`PC=0x200`, `state=S_FETCH_HI`, `ram_wait=1`, etc.).
+
+## Related build-system fix: ROM selection wasn’t reliably rebuilding
+
+While debugging, we also tripped over a Makefile “gotcha”:
+
+- Changing `ROM=...` / `NANO20K_ROM=...` doesn’t necessarily update the generated
+  `chip8_memory_rom.v`, because `make` only tracks timestamps and the generator command itself
+  didn’t encode the ROM path in the target filename.
+
+That can make the on-screen ROM sniffer look “wrong” (because you think you built one ROM but you’re
+actually still running another).
+
+Fix:
+
+- Added a `rom_path.stamp` file (containing the selected ROM path).
+- Made `chip8_memory_rom.v` depend on that stamp in both the Gowin build (`make nano20k`) and the
+  Apicula build (`make nano20k_apicula`).
+
+Now switching ROMs forces regeneration deterministically.
+
+## Verification
+
+- Hardware: heartbeat ROM renders correctly; all 6 debug squares light up (clear/draw + observed ROM
+  bytes), confirming the CPU is executing and the bus is active.
+- Regression: `make test` still passes.

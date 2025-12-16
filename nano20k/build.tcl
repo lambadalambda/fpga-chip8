@@ -4,12 +4,15 @@ set root_dir [file normalize [file join $script_dir ".."]]
 set_device GW2AR-LV18QN88C8/I7 -device_version C
 
 # HDMI IP / helpers (from hdmi_example; kept as-is)
-add_file -type verilog [file join $root_dir hdmi_example/src/dvi_tx/dvi_tx.v]
 add_file -type verilog [file join $root_dir hdmi_example/src/gowin_rpll/TMDS_rPLL.v]
 add_file -type verilog [file join $root_dir hdmi_example/src/key_led_ctrl.v]
 add_file -type verilog [file join $root_dir hdmi_example/src/testpattern.v]
 add_file -type cst [file join $root_dir hdmi_example/src/hdmi.cst]
 add_file -type sdc [file join $root_dir hdmi_example/src/nano_20k_video.sdc]
+
+# Open TMDS (DVI/HDMI) transmitter (no encrypted IP)
+add_file -type verilog [file join $root_dir nano20k/src/tmds_channel.v]
+add_file -type verilog [file join $root_dir nano20k/src/dvi_tx_open.v]
 
 # Chip-8 core
 add_file -type verilog [file join $root_dir src/cpu.v]

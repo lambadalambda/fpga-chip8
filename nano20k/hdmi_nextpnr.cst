@@ -1,0 +1,46 @@
+// Tang Nano 20K constraints for nextpnr-himbaechel-gowin (Apicula flow).
+// Based on `hdmi_example/src/hdmi.cst`, but written with explicit _p/_n pins.
+
+IO_LOC  "I_clk" 4;
+IO_PORT "I_clk" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+CLOCK_LOC "I_clk" BUFG;
+
+IO_LOC  "I_rst" 88;
+IO_PORT "I_rst" IO_TYPE=LVCMOS33 PULL_MODE=DOWN;
+
+IO_LOC  "I_key" 87;
+IO_PORT "I_key" IO_TYPE=LVCMOS33 PULL_MODE=DOWN;
+
+IO_LOC  "O_led[4]" 15;
+IO_PORT "O_led[4]" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC  "O_led[3]" 16;
+IO_PORT "O_led[3]" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC  "O_led[2]" 17;
+IO_PORT "O_led[2]" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC  "O_led[1]" 18;
+IO_PORT "O_led[1]" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC  "O_led[0]" 19;
+IO_PORT "O_led[0]" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+
+IO_LOC  "running" 20;
+IO_PORT "running" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+
+IO_LOC  "O_tmds_clk_p" 33;
+IO_PORT "O_tmds_clk_p" IO_TYPE=LVDS25 PULL_MODE=NONE;
+IO_LOC  "O_tmds_clk_n" 34;
+IO_PORT "O_tmds_clk_n" IO_TYPE=LVDS25 PULL_MODE=NONE;
+
+IO_LOC  "O_tmds_data_p[0]" 35;
+IO_PORT "O_tmds_data_p[0]" IO_TYPE=LVDS25 PULL_MODE=NONE;
+IO_LOC  "O_tmds_data_n[0]" 36;
+IO_PORT "O_tmds_data_n[0]" IO_TYPE=LVDS25 PULL_MODE=NONE;
+
+IO_LOC  "O_tmds_data_p[1]" 37;
+IO_PORT "O_tmds_data_p[1]" IO_TYPE=LVDS25 PULL_MODE=NONE;
+IO_LOC  "O_tmds_data_n[1]" 38;
+IO_PORT "O_tmds_data_n[1]" IO_TYPE=LVDS25 PULL_MODE=NONE;
+
+IO_LOC  "O_tmds_data_p[2]" 39;
+IO_PORT "O_tmds_data_p[2]" IO_TYPE=LVDS25 PULL_MODE=NONE;
+IO_LOC  "O_tmds_data_n[2]" 40;
+IO_PORT "O_tmds_data_n[2]" IO_TYPE=LVDS25 PULL_MODE=NONE;

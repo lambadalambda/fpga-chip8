@@ -1,0 +1,67 @@
+YOSYS ?= yosys
+NEXTPNR ?= yowasp-nextpnr-himbaechel-gowin
+GOWIN_PACK ?= gowin_pack
+YOSYS_FLAGS ?= -setundef
+
+ROOT_DIR := $(dir $(lastword $(MAKEFILE_LIST)))..
+
+BUILD_DIR ?= $(ROOT_DIR)/build/nano20k_apicula
+ROM ?= $(ROOT_DIR)/roms/heart_monitor.ch8
+
+TOP ?= chip8_hdmi_top
+
+# Tang Nano 20K: GW2AR-LV18QN88C8/I7 (GW2A-18C family)
+DEVICE ?= GW2AR-LV18QN88C8/I7
+FAMILY ?= GW2A-18C
+PACK_DEVICE ?= GW2A-18C
+
+CST ?= $(ROOT_DIR)/nano20k/hdmi_nextpnr.cst
+SDC ?=
+
+MEM_V := $(BUILD_DIR)/chip8_memory_rom.v
+ROM_STAMP := $(BUILD_DIR)/rom_path.stamp
+
+VERILOG_SOURCES := \
+  $(ROOT_DIR)/nano20k/src/chip8_hdmi_top.v \
+  $(ROOT_DIR)/nano20k/src/tmds_channel.v \
+  $(ROOT_DIR)/nano20k/src/dvi_tx_open.v \
+  $(ROOT_DIR)/src/cpu.v \
+  $(ROOT_DIR)/src/display.v \
+  $(MEM_V) \
+  $(ROOT_DIR)/hdmi_example/src/testpattern.v \
+  $(ROOT_DIR)/hdmi_example/src/key_led_ctrl.v \
+  $(ROOT_DIR)/hdmi_example/src/gowin_rpll/TMDS_rPLL.v
+
+SYNTH_JSON := $(BUILD_DIR)/chip8_nano20k-synth.json
+PNR_JSON := $(BUILD_DIR)/chip8_nano20k.json
+FS := $(BUILD_DIR)/chip8_nano20k.fs
+
+.DEFAULT_GOAL := $(FS)
+
+.PHONY: all clean
+all: $(FS)
+
+.PHONY: FORCE
+FORCE:
+
+$(ROM_STAMP): FORCE
+	@mkdir -p $(BUILD_DIR)
+	@echo "$(ROM)" > $@.tmp
+	@if [ -f $@ ] && cmp -s $@.tmp $@; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
+
+$(MEM_V): $(ROM_STAMP) $(ROM) $(ROOT_DIR)/tools/gen_chip8_memory.py
+	@mkdir -p $(BUILD_DIR)
+	python3 $(ROOT_DIR)/tools/gen_chip8_memory.py $(ROM) $(MEM_V)
+
+$(SYNTH_JSON): $(VERILOG_SOURCES)
+	@mkdir -p $(BUILD_DIR)
+	$(YOSYS) -p "read_verilog -sv $(VERILOG_SOURCES); synth_gowin -top $(TOP) -json $@ -family gw2a $(YOSYS_FLAGS)"
+
+$(PNR_JSON): $(SYNTH_JSON) $(CST)
+	$(NEXTPNR) --json $< --write $@ --device $(DEVICE) --vopt family=$(FAMILY) --vopt cst=$(CST) $(if $(SDC),--sdc $(SDC),)
+
+$(FS): $(PNR_JSON)
+	$(GOWIN_PACK) -c -d $(PACK_DEVICE) -o $@ $<
+
+clean:
+	rm -rf $(BUILD_DIR)

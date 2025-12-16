@@ -1,4 +1,6 @@
 __pycache__
+.DS_Store
+apicula
 build
 obj_dir
 sim_build
