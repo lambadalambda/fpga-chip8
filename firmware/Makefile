@@ -61,7 +61,13 @@ clean:
 DOCKER_IMAGE ?= fpga-chip8-riscv-fw:bookworm
 
 docker-image:
-	docker build -t $(DOCKER_IMAGE) -f Dockerfile .
+	@# Newer Docker versions may default to the buildx "docker-container" driver,
+	@# which requires --load for the image to be runnable via `docker run`.
+	@if docker buildx version >/dev/null 2>&1; then \
+	  docker buildx build --load -t $(DOCKER_IMAGE) -f Dockerfile .; \
+	else \
+	  docker build -t $(DOCKER_IMAGE) -f Dockerfile .; \
+	fi
 
 docker: docker-image
 	docker run --rm -v "$(CURDIR):/work" -w /work $(DOCKER_IMAGE) make
