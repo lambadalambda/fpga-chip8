@@ -4,6 +4,45 @@ import argparse
 from pathlib import Path
 
 
+FONT_BASE = 0x050
+# Standard CHIP-8 4x5 font sprites for hexadecimal digits 0..F.
+# Each digit is 5 bytes tall; each byte encodes one row (top 4 bits used).
+FONTSET = [
+    # 0
+    0xF0, 0x90, 0x90, 0x90, 0xF0,
+    # 1
+    0x20, 0x60, 0x20, 0x20, 0x70,
+    # 2
+    0xF0, 0x10, 0xF0, 0x80, 0xF0,
+    # 3
+    0xF0, 0x10, 0xF0, 0x10, 0xF0,
+    # 4
+    0x90, 0x90, 0xF0, 0x10, 0x10,
+    # 5
+    0xF0, 0x80, 0xF0, 0x10, 0xF0,
+    # 6
+    0xF0, 0x80, 0xF0, 0x90, 0xF0,
+    # 7
+    0xF0, 0x10, 0x20, 0x40, 0x40,
+    # 8
+    0xF0, 0x90, 0xF0, 0x90, 0xF0,
+    # 9
+    0xF0, 0x90, 0xF0, 0x10, 0xF0,
+    # A
+    0xF0, 0x90, 0xF0, 0x90, 0x90,
+    # B
+    0xE0, 0x90, 0xE0, 0x90, 0xE0,
+    # C
+    0xF0, 0x80, 0x80, 0x80, 0xF0,
+    # D
+    0xE0, 0x90, 0x90, 0x90, 0xE0,
+    # E
+    0xF0, 0x80, 0xF0, 0x80, 0xF0,
+    # F
+    0xF0, 0x80, 0xF0, 0x80, 0x80,
+]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Generate a chip8_memory Verilog module with a ROM preloaded at 0x200."
@@ -45,6 +84,12 @@ def main() -> None:
     lines.append("    for(i = 0; i < 2000; i = i + 1) ram[i] = 8'h00;")
     lines.append("    for(i = 2000; i < 4000; i = i + 1) ram[i] = 8'h00;")
     lines.append("    for(i = 4000; i < 4096; i = i + 1) ram[i] = 8'h00;")
+
+    lines.append(f"    // CHIP-8 fontset (0..F) @ 0x{FONT_BASE:03X}")
+    for i, b in enumerate(FONTSET):
+        addr = FONT_BASE + i
+        lines.append(f"    ram[12'h{addr:03X}] = 8'h{b:02X};")
+
     for i, b in enumerate(data):
         addr = start_addr + i
         if addr >= 4096:
