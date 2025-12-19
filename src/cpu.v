@@ -525,6 +525,11 @@ module cpu (
             I_next = nnn;
           end
 
+          4'hB: begin
+            // Bnnn: JP V0, addr
+            pc_target = nnn + {4'd0, V[0]};
+          end
+
           4'hD: begin
             // Dxyn: DRW Vx, Vy, nibble
             //
