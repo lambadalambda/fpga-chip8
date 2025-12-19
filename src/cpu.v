@@ -121,6 +121,9 @@ module cpu (
   // Key wait opcode.
   localparam ST_WAIT_KEY       = 4'd14; // Fx0A
 
+  // CHIP-8 font sprites (digits 0..F) live in RAM at 0x050 (see src/memory.v).
+  localparam [11:0] FONT_BASE = 12'h050;
+
   reg [3:0] state;
   reg [3:0] state_next;
 
@@ -552,6 +555,15 @@ module cpu (
               pc_after_next = pc_target;
               state_next = ST_WAIT_KEY;
               advance_pc = 1'b0;
+            end else if (kk == 8'h29) begin
+              // Fx29: LD F, Vx
+              //
+              // Set I to the address of the 4x5 font sprite for the *lowest*
+              // nibble of Vx.
+              //
+              // Each glyph is 5 bytes, so:
+              //   I = FONT_BASE + 5*(Vx & 0x0F)
+              I_next = FONT_BASE + {8'd0, V[x][3:0]} + ({8'd0, V[x][3:0]} << 2);
             end else if (kk == 8'h1E) begin
               // Fx1E: ADD I, Vx
               I_next = I + {4'd0, V[x]};

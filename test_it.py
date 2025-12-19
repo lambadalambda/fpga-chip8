@@ -77,6 +77,23 @@ async def test_fontset_loaded(dut):
         assert int(ram[font_base + i].value) == b
 
 @cocotb.test()
+async def test_fx29_ld_f_sets_i_to_font_sprite(dut):
+    ram = dut.u_mem.ram
+
+    # Fx29: I = font_base + 5*(Vx & 0x0F)
+    write_opcode(ram, 0x200, 0xF129)  # LD F, V1
+    write_opcode(ram, 0x202, 0x6201)  # V2 = 1 (marker)
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[1].value = 0x0A
+
+    await run_until_pc(dut, 0x202)
+    assert int(dut.u_cpu.I.value) == 0x050 + (5 * 0x0A)
+
+    await run_until_pc(dut, 0x204)
+    assert int(dut.u_cpu.V[2].value) == 0x01
+
+@cocotb.test()
 async def test_6xnn(dut):
     dut.u_mem.ram[0x200].value = 0x60
     dut.u_mem.ram[0x201].value = 0x0A
