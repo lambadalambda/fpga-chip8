@@ -488,6 +488,18 @@ int main(int argc, char** argv) {
       std::cout << "PC=0x" << std::hex << pc << " instr=0x" << instr << std::dec << "\n";
     }
 
+#ifdef WITH_SOC
+    {
+      auto* r = top.rootp;
+      uint32_t mmio = r->chip8_top__DOT__soc_mmio_reg;
+      std::cout << "SoC mmio_reg=0x" << std::hex << mmio << std::dec;
+      if (mmio >= 32 && mmio < 127) {
+        std::cout << " ('" << static_cast<char>(mmio) << "')";
+      }
+      std::cout << "\n";
+    }
+#endif
+
     if (quit) break;
 
     std::cout << "Ran " << batch << " cycles. Continue? [Enter=yes / n=no / number=cycles] ";
