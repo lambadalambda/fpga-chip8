@@ -27,6 +27,22 @@ module picorv32_soc #(
   wire [ 3:0] mem_wstrb;
   reg  [31:0] mem_rdata;
 
+  // Unused PicoRV32 interfaces (wired off to keep Verilator happy).
+  wire        mem_la_read;
+  wire        mem_la_write;
+  wire [31:0] mem_la_addr;
+  wire [31:0] mem_la_wdata;
+  wire [ 3:0] mem_la_wstrb;
+
+  wire        pcpi_valid;
+  wire [31:0] pcpi_insn;
+  wire [31:0] pcpi_rs1;
+  wire [31:0] pcpi_rs2;
+
+  wire [31:0] eoi;
+  wire        trace_valid;
+  wire [35:0] trace_data;
+
   picorv32 #(
     .PROGADDR_RESET(32'h0000_0000),
     .STACKADDR(4 * MEM_WORDS),
@@ -42,7 +58,28 @@ module picorv32_soc #(
     .mem_addr(mem_addr),
     .mem_wdata(mem_wdata),
     .mem_wstrb(mem_wstrb),
-    .mem_rdata(mem_rdata)
+    .mem_rdata(mem_rdata),
+
+    .mem_la_read(mem_la_read),
+    .mem_la_write(mem_la_write),
+    .mem_la_addr(mem_la_addr),
+    .mem_la_wdata(mem_la_wdata),
+    .mem_la_wstrb(mem_la_wstrb),
+
+    .pcpi_valid(pcpi_valid),
+    .pcpi_insn(pcpi_insn),
+    .pcpi_rs1(pcpi_rs1),
+    .pcpi_rs2(pcpi_rs2),
+    .pcpi_wr(1'b0),
+    .pcpi_rd(32'h0000_0000),
+    .pcpi_wait(1'b0),
+    .pcpi_ready(1'b0),
+
+    .irq(32'h0000_0000),
+    .eoi(eoi),
+
+    .trace_valid(trace_valid),
+    .trace_data(trace_data)
   );
 
   // On-chip memory (word addressed via mem_addr >> 2).
