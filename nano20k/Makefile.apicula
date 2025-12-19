@@ -23,10 +23,13 @@ ROM_STAMP := $(BUILD_DIR)/rom_path.stamp
 
 VERILOG_SOURCES := \
   $(ROOT_DIR)/nano20k/src/chip8_hdmi_top.v \
+  $(ROOT_DIR)/nano20k/src/chip8_soc_hdmi_top.v \
   $(ROOT_DIR)/nano20k/src/tmds_channel.v \
   $(ROOT_DIR)/nano20k/src/dvi_tx_open.v \
   $(ROOT_DIR)/src/cpu.v \
   $(ROOT_DIR)/src/display.v \
+  $(ROOT_DIR)/picorv32/picorv32.v \
+  $(ROOT_DIR)/soc/picorv32_soc.v \
   $(MEM_V) \
   $(ROOT_DIR)/hdmi_example/src/testpattern.v \
   $(ROOT_DIR)/hdmi_example/src/key_led_ctrl.v \
