@@ -314,3 +314,46 @@ Now switching ROMs forces regeneration deterministically.
 - Hardware: heartbeat ROM renders correctly; all 6 debug squares light up (clear/draw + observed ROM
   bytes), confirming the CPU is executing and the bus is active.
 - Regression: `make test` still passes.
+
+## 2025-12-19: PicoRV32 submodule + Nano20K SoC build scaffold
+
+## Goal / context
+
+To eventually support:
+
+- browsing ROMs from the on-board microSD (FAT)
+- selecting a ROM with buttons and showing a menu over HDMI
+- loading the selected ROM into the CHIP-8 core’s memory
+
+…we’ll need a “helper CPU” that can run firmware. The plan is to use **PicoRV32** as an internal
+softcore (no external MCU), starting in **SPI mode** on the SD pins.
+
+This entry is about the first “scaffolding” step: get PicoRV32 into the repo, buildable for Nano20K,
+without affecting the existing cocotb flow.
+
+## What changed
+
+- Added a `picorv32/` git submodule.
+- Added `soc/picorv32_soc.v`: a minimal wrapper that instantiates PicoRV32 and provides:
+  - on-chip RAM (also used as ROM via an `initial` preload)
+  - one MMIO register at `0x6000_0000` (`mmio_reg`)
+- Added a new Nano20K top module `nano20k/src/chip8_soc_hdmi_top.v` that:
+  - is basically the existing `chip8_hdmi_top`, plus the SoC instance
+  - ORs `mmio_reg[4:0]` into the LEDs so we can see the RISC‑V side “doing something”
+- Added build targets:
+  - `make nano20k_soc` (Gowin `gw_sh` TCL build via `nano20k/build_soc.tcl`)
+  - `make nano20k_soc_apicula` (open flow via `nano20k/Makefile.apicula` with `TOP=chip8_soc_hdmi_top`)
+
+## Likely gotchas / why this is structured this way
+
+- The SoC files are **not** added to the cocotb `VERILOG_SOURCES` list. That keeps simulation/testing
+  focused on the CHIP‑8 core until we deliberately start testing the SoC side.
+- The SoC has a separate reset stretcher (same reasoning as the CHIP‑8 CPU reset stretcher: the pixel
+  clock comes up after PLL lock).
+
+## Verification
+
+- `make test` passes (no changes to the CHIP‑8 RTL under `src/`).
+- Apicula build: synthesis starts and runs, but full route can be very slow with the extra SoC logic.
+- Gowin build: `gw_sh` crashed in this environment with a macOS Pasteboard-related error; this looks
+  like an execution-environment issue rather than a Tcl/project issue.
