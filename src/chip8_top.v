@@ -61,12 +61,16 @@ module chip8_top(
 `ifdef WITH_SOC
   wire soc_trap;
   wire [31:0] soc_mmio_reg;
+  wire soc_overlay_pixel;
 
   picorv32_soc u_soc (
     .clk(clk),
     .resetn(~reset),
     .trap(soc_trap),
-    .mmio_reg(soc_mmio_reg)
+    .mmio_reg(soc_mmio_reg),
+    .overlay_read_x(6'd0),
+    .overlay_read_y(5'd0),
+    .overlay_read_pixel(soc_overlay_pixel)
   );
 `endif
 

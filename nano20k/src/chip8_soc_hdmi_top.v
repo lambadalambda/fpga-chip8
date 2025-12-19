@@ -112,6 +112,10 @@ module chip8_soc_hdmi_top (
   wire [15:0] key_state = 16'h0000;
   wire vblank = vs_pos;  // 1-cycle pulse at ~60Hz
 
+  // CHIP-8 framebuffer coordinates (used both for CHIP-8 pixels and the SoC overlay).
+  wire [5:0] chip_x;
+  wire [4:0] chip_y;
+
   // Aspect toggle (square pixels vs 4:3-stretched pixels).
   // Use the on-board key (S2, wired to I_key) and apply the change on vblank so it doesn't
   // change mid-frame.
@@ -174,12 +178,16 @@ module chip8_soc_hdmi_top (
 
   wire soc_trap;
   wire [31:0] soc_mmio_reg;
+  wire soc_overlay_pixel;
 
   picorv32_soc u_soc (
     .clk(pix_clk),
     .resetn(soc_resetn),
     .trap(soc_trap),
-    .mmio_reg(soc_mmio_reg)
+    .mmio_reg(soc_mmio_reg),
+    .overlay_read_x(chip_x),
+    .overlay_read_y(chip_y),
+    .overlay_read_pixel(soc_overlay_pixel)
   );
 
   wire [11:0] mem_addr;
@@ -263,8 +271,8 @@ module chip8_soc_hdmi_top (
   wire [5:0] chip_x_43 = chip_x_off_43 / k43XScale;
   wire [4:0] chip_y_43 = chip_y_off_43 / k43YScale;
 
-  wire [5:0] chip_x = in_chip_region ? (aspect_4_3 ? chip_x_43 : chip_x_sq) : 6'd0;
-  wire [4:0] chip_y = in_chip_region ? (aspect_4_3 ? chip_y_43 : chip_y_sq) : 5'd0;
+  assign chip_x = in_chip_region ? (aspect_4_3 ? chip_x_43 : chip_x_sq) : 6'd0;
+  assign chip_y = in_chip_region ? (aspect_4_3 ? chip_y_43 : chip_y_sq) : 5'd0;
 
   wire disp_pixel_on;
 
@@ -432,7 +440,7 @@ module chip8_soc_hdmi_top (
   wire romE_ok = (rom_20e == 8'hD1);
   wire romF_ok = (rom_20f == 8'h0D);
 
-  wire chip_on = tp_de_in && in_chip_region && disp_pixel_on;
+  wire chip_on = tp_de_in && in_chip_region && (disp_pixel_on | soc_overlay_pixel);
 
   wire dbg_any =
       dbg_clear_in || dbg_draw_in ||

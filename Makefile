@@ -34,8 +34,9 @@ SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
 # PicoRV32 firmware image (used when building the SDL sim with WITH_SOC enabled).
 SOC_FW_BIN ?= firmware/build/chip8_menu.bin
 SOC_FW_INIT ?= soc/picorv32_fw_init.vh
+SOC_FW_DEPS := firmware/src/start.S firmware/src/main.c firmware/link.ld firmware/Makefile firmware/Dockerfile
 
-$(SOC_FW_BIN):
+$(SOC_FW_BIN): $(SOC_FW_DEPS)
 	@$(MAKE) -C firmware || ( \
 	  echo "Local RISC-V toolchain missing; trying Docker (or run: make firmware_docker)"; \
 	  $(MAKE) -C firmware docker; \

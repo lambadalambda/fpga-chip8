@@ -139,6 +139,9 @@ static void fill_pixels(Vtop* top, uint32_t* pixels) {
   auto* r = top->rootp;
   for (int y = 0; y < kHeight; ++y) {
     uint64_t row = r->chip8_top__DOT__u_display__DOT__rows[y];
+#ifdef WITH_SOC
+    row |= r->chip8_top__DOT__u_soc__DOT__overlay_rows[y];
+#endif
     for (int x = 0; x < kWidth; ++x) {
       bool on = (row >> (63 - x)) & 1ULL;
       pixels[y * kWidth + x] = on ? kOnColor : kOffColor;
