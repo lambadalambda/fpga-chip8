@@ -54,7 +54,7 @@ sim: $(SDL_RUNNER)
 
 $(SDL_RUNNER): $(SDL_VERILOG_SOURCES) $(SOC_FW_INIT) sim/sdl_main.cpp
 	@[ -n "$(SDL_CFLAGS)" ] || (echo "sdl2-config not found; install SDL2 (e.g. brew install sdl2)" && exit 1)
-	verilator -cc --exe -Mdir sim_sdl_build --top-module chip8_top --prefix Vtop --public-flat-rw --timescale 1ns/1ps $(SDL_VERILATOR_FLAGS) -CFLAGS "$(SDL_CFLAGS)" -LDFLAGS "$(SDL_LIBS)" -o sdl_runner $(SDL_VERILOG_SOURCES) sim/sdl_main.cpp
+	verilator -cc --exe -Mdir sim_sdl_build --top-module chip8_top --prefix Vtop --public-flat-rw --timescale 1ns/1ps $(SDL_VERILATOR_FLAGS) -CFLAGS "$(SDL_CFLAGS) -DWITH_SOC" -LDFLAGS "$(SDL_LIBS)" -o sdl_runner $(SDL_VERILOG_SOURCES) sim/sdl_main.cpp
 	$(MAKE) -C sim_sdl_build -f Vtop.mk
 
 .PHONY: clean
@@ -121,7 +121,7 @@ $(NANO20K_SOC_MEM): $(NANO20K_SOC_ROM_STAMP) $(NANO20K_ROM) tools/gen_chip8_memo
 	python3 tools/gen_chip8_memory.py $(NANO20K_ROM) $(NANO20K_SOC_MEM)
 
 $(NANO20K_SOC_FS): $(NANO20K_SOC_MEM) nano20k/build_soc.tcl nano20k/src/chip8_soc_hdmi_top.v \
-	src/cpu.v src/display.v soc/picorv32_soc.v picorv32/picorv32.v \
+	src/cpu.v src/display.v soc/picorv32_soc.v picorv32/picorv32.v $(SOC_FW_INIT) \
 	hdmi_example/src/hdmi.cst hdmi_example/src/nano_20k_video.sdc \
 	nano20k/src/tmds_channel.v nano20k/src/dvi_tx_open.v hdmi_example/src/gowin_rpll/TMDS_rPLL.v \
 	hdmi_example/src/testpattern.v hdmi_example/src/key_led_ctrl.v
@@ -135,5 +135,5 @@ nano20k_apicula:
 	$(MAKE) -f nano20k/Makefile.apicula ROM=$(NANO20K_ROM)
 
 .PHONY: nano20k_soc_apicula
-nano20k_soc_apicula:
+nano20k_soc_apicula: $(SOC_FW_INIT)
 	$(MAKE) -f nano20k/Makefile.apicula ROM=$(NANO20K_ROM) TOP=chip8_soc_hdmi_top BUILD_DIR=$(PWD)/build/nano20k_soc_apicula
