@@ -49,7 +49,7 @@ SDL_VERILOG_SOURCES := \
   $(PWD)/soc/picorv32_soc.v \
   $(PWD)/picorv32/picorv32.v
 
-SDL_VERILATOR_FLAGS := -D WITH_SOC -I$(PWD)/soc
+SDL_VERILATOR_FLAGS := -DWITH_SOC -I$(PWD)/soc
 
 .PHONY: sim
 sim: $(SDL_RUNNER)
