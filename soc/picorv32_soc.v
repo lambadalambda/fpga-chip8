@@ -10,7 +10,7 @@
 // Keeping it standalone also means we can integrate it into the Nano20K build
 // without affecting the cocotb/Verilator simulation flow.
 module picorv32_soc #(
-  parameter integer MEM_WORDS = 4096  // 4096 words = 16 KiB
+  parameter integer MEM_WORDS = 32768  // 32768 words = 128 KiB
 ) (
   input         clk,
   input         resetn,
@@ -54,21 +54,9 @@ module picorv32_soc #(
       memory[i] = 32'h0000_0000;
     end
 
-    // Small ROM program:
-    //   x1 = 0x60000000
-    //   x2 = 'H'
-    //   *(uint32_t*)x1 = x2
-    //   loop: store 'H' forever
-    //
-    // Encodings:
-    //   lui  x1,0x60000      0x600000B7
-    //   addi x2,x0,0x48      0x04800113
-    //   sw   x2,0(x1)        0x0020A023
-    //   jal  x0,-4           0xFFDFF06F
-    memory[0] = 32'h6000_00B7;
-    memory[1] = 32'h0480_0113;
-    memory[2] = 32'h0020_A023;
-    memory[3] = 32'hFFDF_F06F;
+    // Firmware image (generated from firmware/build/chip8_menu.bin).
+    // This file is created by `tools/gen_picorv32_fw_init.py` and ignored by git.
+    `include "picorv32_fw_init.vh"
   end
 
   // Simple 1-cycle-latency memory responder (like picorv32/testbench_ez.v).
@@ -111,4 +99,3 @@ module picorv32_soc #(
   end
 
 endmodule
-
