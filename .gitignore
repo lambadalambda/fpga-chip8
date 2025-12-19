@@ -9,3 +9,4 @@ sim_sdl_build
 sim_sdl_build.dSYM
 results.xml
 firmware/build
+soc/picorv32_fw_init.vh
