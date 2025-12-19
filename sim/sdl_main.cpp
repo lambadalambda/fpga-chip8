@@ -371,6 +371,9 @@ int main(int argc, char** argv) {
   top.reset = 1;
   top.key_state = 0;
   top.vblank = 0;
+  // Let Verilator run all Verilog `initial` blocks (our RAM/font initialization
+  // happens here) before we poke the ROM bytes into the internal RAM array.
+  top.eval();
   load_rom(&top, opts.rom_path);
 
   // Reset for a few cycles.
