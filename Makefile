@@ -36,7 +36,10 @@ SOC_FW_BIN ?= firmware/build/chip8_menu.bin
 SOC_FW_INIT ?= soc/picorv32_fw_init.vh
 
 $(SOC_FW_BIN):
-	$(MAKE) -C firmware
+	@$(MAKE) -C firmware || ( \
+	  echo "Local RISC-V toolchain missing; trying Docker (or run: make firmware_docker)"; \
+	  $(MAKE) -C firmware docker; \
+	)
 
 $(SOC_FW_INIT): $(SOC_FW_BIN) tools/gen_picorv32_fw_init.py
 	python3 tools/gen_picorv32_fw_init.py $(SOC_FW_BIN) $(SOC_FW_INIT)
