@@ -58,6 +58,7 @@ module cpu (
   reg [11:0] I;
   reg [11:0] PC;
   reg [7:0] DT;  // delay timer (ticks down at 60Hz when > 0)
+  reg [7:0] ST;  // sound timer (ticks down at 60Hz when > 0)
   reg [11:0] stack [0:15] /* verilator public_flat_rw */;
   reg [3:0] SP;
 
@@ -145,6 +146,7 @@ module cpu (
   reg [11:0] PC_next;
   reg [11:0] I_next;
   reg [7:0]  DT_next;
+  reg [7:0]  ST_next;
   reg [3:0]  SP_next;
 
   reg [5:0]  draw_x_next;
@@ -261,12 +263,16 @@ module cpu (
     PC_next = PC;
     I_next = I;
     DT_next = DT;
+    ST_next = ST;
     SP_next = SP;
 
     // Timers tick at 60Hz. We use the external `vblank` pulse as our 60Hz timebase.
     // (In the SDL sim and on FPGA video output, vblank is asserted once per frame.)
     if (vblank && DT_next != 8'd0) begin
       DT_next = DT_next - 8'd1;
+    end
+    if (vblank && ST_next != 8'd0) begin
+      ST_next = ST_next - 8'd1;
     end
 
     instr_next = instr;
@@ -572,6 +578,9 @@ module cpu (
             end else if (kk == 8'h15) begin
               // Fx15: LD DT, Vx
               DT_next = V[x];
+            end else if (kk == 8'h18) begin
+              // Fx18: LD ST, Vx
+              ST_next = V[x];
             end else if (kk == 8'h29) begin
               // Fx29: LD F, Vx
               //
@@ -802,6 +811,7 @@ module cpu (
       PC <= 12'h200;
       I <= 12'd0;
       DT <= 8'd0;
+      ST <= 8'd0;
       SP <= 4'd0;
       mem_addr <= 12'h200;
       mem_we <= 1'b0;
@@ -851,6 +861,7 @@ module cpu (
       PC <= PC_next;
       I <= I_next;
       DT <= DT_next;
+      ST <= ST_next;
       SP <= SP_next;
 
       instr <= instr_next;

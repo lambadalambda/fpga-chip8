@@ -137,6 +137,34 @@ async def test_delay_timer_decrements_on_vblank(dut):
     assert int(dut.u_cpu.V[1].value) == 0x00
 
 @cocotb.test()
+async def test_fx18_sets_sound_timer_and_decrements(dut):
+    if not hasattr(dut, "vblank"):
+        raise OSError("vblank not implemented yet")
+    if not hasattr(dut.u_cpu, "ST"):
+        raise OSError("sound timer not implemented yet")
+
+    ram = dut.u_mem.ram
+
+    write_opcode(ram, 0x200, 0x6002)  # V0 = 2
+    write_opcode(ram, 0x202, 0xF018)  # ST = V0
+    write_opcode(ram, 0x204, 0x1204)  # JP 0x204
+
+    await reset_and_start(dut)
+    await run_until_pc(dut, 0x204)
+    assert int(dut.u_cpu.ST.value) == 0x02
+
+    await tick(dut, 20)
+    assert int(dut.u_cpu.ST.value) == 0x02
+
+    await pulse_vblank(dut, 1)
+    await tick(dut, 5)
+    assert int(dut.u_cpu.ST.value) == 0x01
+
+    await pulse_vblank(dut, 1)
+    await tick(dut, 5)
+    assert int(dut.u_cpu.ST.value) == 0x00
+
+@cocotb.test()
 async def test_6xnn(dut):
     dut.u_mem.ram[0x200].value = 0x60
     dut.u_mem.ram[0x201].value = 0x0A
