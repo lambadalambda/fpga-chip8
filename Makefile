@@ -31,13 +31,30 @@ SDL_RUNNER := sim_sdl_build/sdl_runner
 SDL_CFLAGS := $(shell sdl2-config --cflags 2>/dev/null)
 SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
 
+# PicoRV32 firmware image (used when building the SDL sim with WITH_SOC enabled).
+SOC_FW_BIN ?= firmware/build/chip8_menu.bin
+SOC_FW_INIT ?= soc/picorv32_fw_init.vh
+
+$(SOC_FW_BIN):
+	$(MAKE) -C firmware
+
+$(SOC_FW_INIT): $(SOC_FW_BIN) tools/gen_picorv32_fw_init.py
+	python3 tools/gen_picorv32_fw_init.py $(SOC_FW_BIN) $(SOC_FW_INIT)
+
+SDL_VERILOG_SOURCES := \
+  $(VERILOG_SOURCES) \
+  $(PWD)/soc/picorv32_soc.v \
+  $(PWD)/picorv32/picorv32.v
+
+SDL_VERILATOR_FLAGS := -D WITH_SOC -I$(PWD)/soc
+
 .PHONY: sim
 sim: $(SDL_RUNNER)
 	CHIP8_HELD_KEY=$(SDL_KEY) CHIP8_HELD_KEY_DELAY=$(SDL_KEY_DELAY) CHIP8_HELD_KEY_LEN=$(SDL_KEY_LEN) ./$(SDL_RUNNER) $(if $(ROM),$(ROM)) $(SDL_CYCLES) $(SDL_ARGS)
 
-$(SDL_RUNNER): $(VERILOG_SOURCES) sim/sdl_main.cpp
+$(SDL_RUNNER): $(SDL_VERILOG_SOURCES) $(SOC_FW_INIT) sim/sdl_main.cpp
 	@[ -n "$(SDL_CFLAGS)" ] || (echo "sdl2-config not found; install SDL2 (e.g. brew install sdl2)" && exit 1)
-	verilator -cc --exe -Mdir sim_sdl_build --top-module chip8_top --prefix Vtop --public-flat-rw --timescale 1ns/1ps -CFLAGS "$(SDL_CFLAGS)" -LDFLAGS "$(SDL_LIBS)" -o sdl_runner $(VERILOG_SOURCES) sim/sdl_main.cpp
+	verilator -cc --exe -Mdir sim_sdl_build --top-module chip8_top --prefix Vtop --public-flat-rw --timescale 1ns/1ps $(SDL_VERILATOR_FLAGS) -CFLAGS "$(SDL_CFLAGS)" -LDFLAGS "$(SDL_LIBS)" -o sdl_runner $(SDL_VERILOG_SOURCES) sim/sdl_main.cpp
 	$(MAKE) -C sim_sdl_build -f Vtop.mk
 
 .PHONY: clean

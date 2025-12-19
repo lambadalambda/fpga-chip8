@@ -58,4 +58,16 @@ module chip8_top(
     .read_pixel()
   );
 
+`ifdef WITH_SOC
+  wire soc_trap;
+  wire [31:0] soc_mmio_reg;
+
+  picorv32_soc u_soc (
+    .clk(clk),
+    .resetn(~reset),
+    .trap(soc_trap),
+    .mmio_reg(soc_mmio_reg)
+  );
+`endif
+
 endmodule
