@@ -59,6 +59,7 @@ module cpu (
   reg [11:0] PC;
   reg [7:0] DT;  // delay timer (ticks down at 60Hz when > 0)
   reg [7:0] ST;  // sound timer (ticks down at 60Hz when > 0)
+  reg [7:0] rng; // deterministic pseudo-random generator state (for Cxnn)
   reg [11:0] stack [0:15] /* verilator public_flat_rw */;
   reg [3:0] SP;
 
@@ -147,6 +148,7 @@ module cpu (
   reg [11:0] I_next;
   reg [7:0]  DT_next;
   reg [7:0]  ST_next;
+  reg [7:0]  rng_next;
   reg [3:0]  SP_next;
 
   reg [5:0]  draw_x_next;
@@ -264,6 +266,7 @@ module cpu (
     I_next = I;
     DT_next = DT;
     ST_next = ST;
+    rng_next = rng;
     SP_next = SP;
 
     // Timers tick at 60Hz. We use the external `vblank` pulse as our 60Hz timebase.
@@ -528,6 +531,21 @@ module cpu (
           4'hB: begin
             // Bnnn: JP V0, addr
             pc_target = nnn + {4'd0, V[0]};
+          end
+
+          4'hC: begin
+            // Cxnn: RND Vx, byte
+            //
+            // CHIP-8 uses a random byte ANDed with kk. Real implementations use
+            // a PRNG; for simulation/tests we keep it deterministic via an LFSR.
+            //
+            // 8-bit Galois LFSR, polynomial x^8 + x^6 + x^5 + x^4 + 1.
+            vx_tmp = {rng[6:0], rng[7] ^ rng[5] ^ rng[4] ^ rng[3]};
+            rng_next = vx_tmp;
+
+            v_we_a = 1'b1;
+            v_waddr_a = x;
+            v_wdata_a = vx_tmp & kk;
           end
 
           4'hD: begin
@@ -817,6 +835,7 @@ module cpu (
       I <= 12'd0;
       DT <= 8'd0;
       ST <= 8'd0;
+      rng <= 8'hA5;
       SP <= 4'd0;
       mem_addr <= 12'h200;
       mem_we <= 1'b0;
@@ -867,6 +886,7 @@ module cpu (
       I <= I_next;
       DT <= DT_next;
       ST <= ST_next;
+      rng <= rng_next;
       SP <= SP_next;
 
       instr <= instr_next;

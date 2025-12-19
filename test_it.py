@@ -479,6 +479,31 @@ async def test_bnnn_jump_v0_plus_addr(dut):
     assert int(dut.u_cpu.V[3].value) == 0x02
 
 @cocotb.test()
+async def test_cxnn_random_is_deterministic_and_masked(dut):
+    ram = dut.u_mem.ram
+
+    write_opcode(ram, 0x200, 0xC0FF)  # V0 = rand & 0xFF
+    write_opcode(ram, 0x202, 0xC10F)  # V1 = rand & 0x0F
+    write_opcode(ram, 0x204, 0xC2F0)  # V2 = rand & 0xF0
+
+    def lfsr_step(v):
+        # Must match the Verilog RNG step in src/cpu.v.
+        new_bit = ((v >> 7) ^ (v >> 5) ^ (v >> 4) ^ (v >> 3)) & 1
+        return ((v << 1) & 0xFF) | new_bit
+
+    seed = 0xA5
+    r1 = lfsr_step(seed)
+    r2 = lfsr_step(r1)
+    r3 = lfsr_step(r2)
+
+    await reset_and_start(dut)
+    await run_until_pc(dut, 0x206)
+
+    assert int(dut.u_cpu.V[0].value) == r1
+    assert int(dut.u_cpu.V[1].value) == (r2 & 0x0F)
+    assert int(dut.u_cpu.V[2].value) == (r3 & 0xF0)
+
+@cocotb.test()
 async def test_2nnn_call_pushes_return_address(dut):
     if not hasattr(dut.u_cpu, "stack") or not hasattr(dut.u_cpu, "SP"):
         raise OSError("stack not implemented yet")
