@@ -94,6 +94,49 @@ async def test_fx29_ld_f_sets_i_to_font_sprite(dut):
     assert int(dut.u_cpu.V[2].value) == 0x01
 
 @cocotb.test()
+async def test_fx15_and_fx07_delay_timer_roundtrip(dut):
+    ram = dut.u_mem.ram
+
+    # Set DT = 0x0A, then read it back into V1.
+    write_opcode(ram, 0x200, 0x600A)  # V0 = 0x0A
+    write_opcode(ram, 0x202, 0xF015)  # DT = V0
+    write_opcode(ram, 0x204, 0xF107)  # V1 = DT
+
+    await reset_and_start(dut)
+    await run_until_pc(dut, 0x206)
+
+    assert int(dut.u_cpu.V[1].value) == 0x0A
+
+@cocotb.test()
+async def test_delay_timer_decrements_on_vblank(dut):
+    if not hasattr(dut, "vblank"):
+        raise OSError("vblank not implemented yet")
+
+    ram = dut.u_mem.ram
+
+    write_opcode(ram, 0x200, 0x6003)  # V0 = 3
+    write_opcode(ram, 0x202, 0xF015)  # DT = V0
+    write_opcode(ram, 0x204, 0xF107)  # V1 = DT (loop samples DT)
+    write_opcode(ram, 0x206, 0x1204)  # JP 0x204
+
+    await reset_and_start(dut)
+    await run_until_pc(dut, 0x206)
+    assert int(dut.u_cpu.V[1].value) == 0x03
+
+    # No vblank pulses -> DT should not change.
+    await tick(dut, 20)
+    assert int(dut.u_cpu.V[1].value) == 0x03
+
+    # 3 vblank pulses -> DT counts down to 0.
+    await pulse_vblank(dut, 1)
+    await tick(dut, 20)
+    assert int(dut.u_cpu.V[1].value) == 0x02
+
+    await pulse_vblank(dut, 2)
+    await tick(dut, 20)
+    assert int(dut.u_cpu.V[1].value) == 0x00
+
+@cocotb.test()
 async def test_6xnn(dut):
     dut.u_mem.ram[0x200].value = 0x60
     dut.u_mem.ram[0x201].value = 0x0A
