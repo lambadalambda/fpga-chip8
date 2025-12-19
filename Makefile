@@ -45,6 +45,13 @@ clean:
 	$(MAKE) -f $(COCOTB_MK) clean SIM_BUILD=$(SIM_BUILD) || true
 	rm -rf sim_sdl_build sim_sdl_build.dSYM $(SDL_RUNNER) results.xml
 
+.PHONY: firmware firmware_docker
+firmware:
+	$(MAKE) -C firmware
+
+firmware_docker:
+	$(MAKE) -C firmware docker
+
 # Gowin Tang Nano 20K build -------------------------------------------------
 GOWIN_SH ?= /Applications/GowinIDE.app/Contents/Resources/Gowin_EDA/IDE/bin/gw_sh
 NANO20K_BUILD_DIR ?= build/nano20k

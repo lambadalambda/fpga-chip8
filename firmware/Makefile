@@ -1,0 +1,67 @@
+RISCV_PREFIX ?= riscv64-unknown-elf-
+
+CC      := $(RISCV_PREFIX)gcc
+OBJCOPY := $(RISCV_PREFIX)objcopy
+OBJDUMP := $(RISCV_PREFIX)objdump
+
+BUILD_DIR := build
+TARGET    := chip8_menu
+ELF       := $(BUILD_DIR)/$(TARGET).elf
+BIN       := $(BUILD_DIR)/$(TARGET).bin
+MAP       := $(BUILD_DIR)/$(TARGET).map
+
+SRCS := src/start.S src/main.c
+OBJS := $(patsubst src/%.S,$(BUILD_DIR)/%.o,$(filter %.S,$(SRCS))) \
+        $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(filter %.c,$(SRCS)))
+
+CFLAGS := \
+  -march=rv32im -mabi=ilp32 \
+  -O2 -g3 \
+  -ffreestanding -fno-builtin \
+  -ffunction-sections -fdata-sections \
+  -Wall -Wextra \
+  -I.
+
+LDFLAGS := \
+  -T link.ld \
+  -nostdlib \
+  -Wl,--gc-sections \
+  -Wl,-Map,$(MAP)
+
+.PHONY: all clean docker docker-image
+all: toolchain $(BIN)
+
+toolchain:
+	@command -v "$(CC)" >/dev/null 2>&1 || ( \
+	  echo "riscv toolchain not found: $(CC)"; \
+	  echo "Run: make docker"; \
+	  exit 1; \
+	)
+
+$(BUILD_DIR):
+	mkdir -p $(BUILD_DIR)
+
+$(BUILD_DIR)/%.o: src/%.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/%.o: src/%.S | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(ELF): $(OBJS) link.ld
+	$(CC) $(CFLAGS) $(OBJS) $(LDFLAGS) -o $@
+
+$(BIN): $(ELF)
+	$(OBJCOPY) -O binary $< $@
+	$(OBJDUMP) -d $< > $(BUILD_DIR)/$(TARGET).disasm.txt
+
+clean:
+	rm -rf $(BUILD_DIR)
+
+# Docker build helper. This avoids installing the riscv toolchain on the host.
+DOCKER_IMAGE ?= fpga-chip8-riscv-fw:bookworm
+
+docker-image:
+	docker build -t $(DOCKER_IMAGE) -f Dockerfile .
+
+docker: docker-image
+	docker run --rm -v "$(CURDIR):/work" -w /work $(DOCKER_IMAGE) make
