@@ -15,7 +15,12 @@ module picorv32_soc #(
   input         clk,
   input         resetn,
   output        trap,
-  output reg [31:0] mmio_reg
+  output reg [31:0] mmio_reg,
+
+  // Overlay framebuffer readout (used by video logic).
+  input      [5:0] overlay_read_x,
+  input      [4:0] overlay_read_y,
+  output            overlay_read_pixel
 );
 
   // PicoRV32 memory bus.
@@ -85,10 +90,18 @@ module picorv32_soc #(
   // On-chip memory (word addressed via mem_addr >> 2).
   reg [31:0] memory [0:MEM_WORDS-1];
 
+  // Small overlay framebuffer (64x32 1bpp), for drawing a menu/UI.
+  // We keep it separate from the CHIP-8 framebuffer so the SoC can draw without
+  // interfering with the emulator state.
+  reg [63:0] overlay_rows [0:31];
+
   integer i;
   initial begin
     for (i = 0; i < MEM_WORDS; i = i + 1) begin
       memory[i] = 32'h0000_0000;
+    end
+    for (i = 0; i < 32; i = i + 1) begin
+      overlay_rows[i] = 64'h0000_0000_0000_0000;
     end
 
     // Firmware image (generated from firmware/build/chip8_menu.bin).
@@ -96,8 +109,13 @@ module picorv32_soc #(
     `include "picorv32_fw_init.vh"
   end
 
+  // Read a single overlay pixel (combinational).
+  assign overlay_read_pixel = overlay_rows[overlay_read_y][63 - overlay_read_x];
+
   // Simple 1-cycle-latency memory responder (like picorv32/testbench_ez.v).
   localparam [31:0] kMmioRegAddr = 32'h6000_0000;
+  localparam [31:0] kOverlayPixelAddr = 32'h6000_0004;
+  localparam [31:0] kOverlayClearAddr = 32'h6000_0008;
 
   always @(posedge clk) begin
     if (!resetn) begin
@@ -125,6 +143,27 @@ module picorv32_soc #(
           if (mem_wstrb[1]) mmio_reg[15: 8] <= mem_wdata[15: 8];
           if (mem_wstrb[2]) mmio_reg[23:16] <= mem_wdata[23:16];
           if (mem_wstrb[3]) mmio_reg[31:24] <= mem_wdata[31:24];
+        end
+        // Overlay pixel write: pack {val,y,x} into one word.
+        //   bits[5:0]   x (0..63)
+        //   bits[10:6]  y (0..31)
+        //   bit [11]    value (1=on, 0=off)
+        else if (mem_addr == kOverlayPixelAddr) begin
+          mem_ready <= 1'b1;
+          mem_rdata <= 32'h0000_0000;
+          if (mem_wstrb != 4'b0000) begin
+            overlay_rows[mem_wdata[10:6]][63 - mem_wdata[5:0]] <= mem_wdata[11];
+          end
+        end
+        // Overlay clear (write any non-zero strobe).
+        else if (mem_addr == kOverlayClearAddr) begin
+          mem_ready <= 1'b1;
+          mem_rdata <= 32'h0000_0000;
+          if (mem_wstrb != 4'b0000) begin
+            for (i = 0; i < 32; i = i + 1) begin
+              overlay_rows[i] <= 64'h0000_0000_0000_0000;
+            end
+          end
         end
         // Everything else: read as 0, ack immediately.
         else begin
