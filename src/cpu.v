@@ -17,11 +17,48 @@ module cpu (
   output reg [3:0] key_wait_reg
 );
 
+  // ------------------------------------------------------------
+  // CPU micro-architecture notes (FPGA beginner friendly)
+  //
+  // This project uses a *synchronous* single-port RAM (`src/memory.v`):
+  //
+  //   always @(posedge clk) dout <= ram[addr];
+  //
+  // That means:
+  //   - You present an address on `mem_addr`.
+  //   - On the *next* rising clock edge, the RAM updates `mem_read` to that byte.
+  //
+  // But there is an extra practical detail when both the CPU and RAM update on the
+  // same clock edge: the CPU can't reliably "see" the new `mem_read` value until
+  // the *following* clock edge (because both always blocks run at the same posedge).
+  //
+  // So for reads we use an explicit pattern:
+  //   1) Set mem_addr (in some state)
+  //   2) WAIT state (RAM captures address and updates mem_read)
+  //   3) LATCH/USE state (CPU consumes mem_read)
+  //
+  // Writes are similar: the CPU drives (mem_addr, mem_we, mem_write), and the RAM
+  // commits the write on the *next* rising edge. For multi-byte stores (Fx55/Fx33)
+  // we intentionally keep mem_we asserted long enough that the final byte still
+  // commits on the last cycle.
+  //
+  // The display module is also synchronous: `disp_clear` and `disp_draw_we` are
+  // sampled on clock edges, so drawing is a small multi-cycle operation too.
+  //
+  // This replaces the old global `ram_wait` "CPU clock-enable" gate with explicit
+  // wait states, making the control flow much easier to reason about.
+  //
+  // We also structure the control as a classic 2-process FSM:
+  //   - always @*    : compute next-state + next-register values
+  //   - always @(posedge clk): commit those values into registers
+  //
+  // ------------------------------------------------------------
+
   reg [7:0] V [15:0];
-  reg [11:0] I = 0;
-  reg [11:0] PC = 12'h200;
+  reg [11:0] I;
+  reg [11:0] PC;
   reg [11:0] stack [0:15] /* verilator public_flat_rw */;
-  reg [3:0] SP = 0;
+  reg [3:0] SP;
 
   // Draw bookkeeping
   reg [5:0] draw_x;
@@ -50,450 +87,789 @@ module cpu (
   // Fx0A (wait for key) bookkeeping.
   reg [3:0] wait_key_x;
 
-  localparam S_FETCH_HI = 4'd0;
-  localparam S_FETCH_LO = 4'd1;
-  localparam S_EXEC     = 4'd2;
-  localparam S_DRAW_FETCH    = 4'd3;
-  localparam S_DRAW_APPLY    = 4'd4;
-  localparam S_DRAW_WAIT     = 4'd5;
-  localparam S_DRAW_CAPTURE  = 4'd6;
-  localparam S_STORE_REGS    = 4'd7;
-  localparam S_LOAD_REGS     = 4'd8;
-  localparam S_STORE_BCD     = 4'd9;
-  localparam S_WAIT_KEY      = 4'd10;
-  localparam S_WAIT_VBLANK   = 4'd11;
+  // ------------------------------------------------------------
+  // State machine
+  //
+  // Fetch uses two bytes, and each byte needs a WAIT and a LATCH:
+  //
+  //   EXEC sets mem_addr = PC(next)
+  //   FETCH_HI_WAIT      (RAM updates mem_read)
+  //   FETCH_HI_LATCH     hi = mem_read; mem_addr = PC+1
+  //   FETCH_LO_WAIT      (RAM updates mem_read)
+  //   FETCH_LO_LATCH     instr = {hi, mem_read}
+  //   EXEC               decode/execute
+  //
+  localparam ST_FETCH_HI_WAIT  = 4'd0;
+  localparam ST_FETCH_HI_LATCH = 4'd1;
+  localparam ST_FETCH_LO_WAIT  = 4'd2;
+  localparam ST_FETCH_LO_LATCH = 4'd3;
+  localparam ST_EXEC           = 4'd4;
+
+  // Sprite draw (DXYN) is a mini-FSM because it touches RAM and the display.
+  localparam ST_DRAW_MEM_WAIT  = 4'd5;
+  localparam ST_DRAW_ISSUE     = 4'd6;  // drive disp_* signals (display acts next cycle)
+  localparam ST_DRAW_WAIT      = 4'd7;  // display performs XOR + sets collision flag
+  localparam ST_DRAW_CAPTURE   = 4'd8;  // CPU reads collision + advances to next row
+  localparam ST_WAIT_VBLANK    = 4'd9;
+
+  // Register load/store opcodes.
+  localparam ST_STORE_REGS     = 4'd10; // Fx55
+  localparam ST_LOAD_WAIT      = 4'd11; // Fx65: wait for mem_read
+  localparam ST_LOAD_LATCH     = 4'd12; // Fx65: latch mem_read into V[x]
+  localparam ST_STORE_BCD      = 4'd13; // Fx33
+
+  // Key wait opcode.
+  localparam ST_WAIT_KEY       = 4'd14; // Fx0A
 
   reg [3:0] state;
+  reg [3:0] state_next;
 
   reg [15:0] instr;
-  reg [7:0] lo, hi;
+  reg [15:0] instr_next;
+  reg [7:0] lo;
+  reg [7:0] lo_next;
+  reg [7:0] hi;
+  reg [7:0] hi_next;
 
   wire [3:0] op = instr[15:12];
   wire [3:0] x  = instr[11:8];
   wire [3:0] y  = instr[7:4];
   wire [7:0] kk = instr[7:0];
   wire [11:0] nnn = instr[11:0];
+  // ------------------------------------------------------------
+  // Next-state signals for the "scalar" registers.
+  reg [11:0] PC_next;
+  reg [11:0] I_next;
+  reg [3:0]  SP_next;
 
-  reg ram_wait = 0;
+  reg [5:0]  draw_x_next;
+  reg [4:0]  draw_y_next;
+  reg [3:0]  draw_n_next;
+  reg [3:0]  draw_row_next;
+  reg         draw_collision_next;
+  reg [11:0] pc_after_next;
 
+  reg [11:0] store_base_next;
+  reg [4:0]  store_x_next;
+  reg [4:0]  store_idx_next;
 
-  always @(posedge clk) begin
-    if(ram_wait) begin
-      ram_wait <= 0;
-    end else begin
-      if (reset) begin
-        PC <= 12'h200;
-        SP <= 0;
-        mem_addr <= 12'h200;
-        mem_we <= 0;
-        mem_write <= 8'd0;
-        disp_clear <= 1;
-        disp_draw_we <= 0;
-        disp_draw_x <= 0;
-        disp_draw_y <= 0;
-        disp_draw_byte <= 0;
-        key_wait <= 0;
-        key_wait_reg <= 0;
-        state <= S_FETCH_HI;
-        ram_wait <= 1;
-        I <= 0;
-        lo <= 0;
-        hi <= 0;
-        instr <= 0;
-        wait_key_x <= 0;
+  reg [11:0] load_base_next;
+  reg [4:0]  load_x_next;
+  reg [4:0]  load_idx_next;
 
-      end else begin
-        mem_we <= 0;
-        disp_draw_we <= 0;
-        disp_clear <= 0;
-        key_wait <= 0;
+  reg [11:0] bcd_base_next;
+  reg [1:0]  bcd_idx_next;
+  reg [7:0]  bcd_tens_next;
+  reg [7:0]  bcd_ones_next;
 
-        case(state)
-          S_FETCH_HI: begin
-            hi <= mem_read;
-            mem_addr <= mem_addr + 1;
-            state <= S_FETCH_LO;
-            ram_wait <= 1;
-          end
+  reg [3:0]  wait_key_x_next;
 
-          S_FETCH_LO: begin
-            lo <= mem_read;
-            instr <= {hi, mem_read};
-            state <= S_EXEC;
-          end
+  // Outputs are also registered; compute next values here.
+  reg [11:0] mem_addr_next;
+  reg        mem_we_next;
+  reg [7:0]  mem_write_next;
+  reg        disp_clear_next;
+  reg        disp_draw_we_next;
+  reg [5:0]  disp_draw_x_next;
+  reg [4:0]  disp_draw_y_next;
+  reg [7:0]  disp_draw_byte_next;
+  reg        key_wait_next;
+  reg [3:0]  key_wait_reg_next;
 
-          S_EXEC: begin
-            reg [11:0] pc_next;
-            reg advance_pc;
-            pc_next = PC + 2;
-            advance_pc = 1'b1;
+  // Small "write ports" for V[] and stack[] so the combinational FSM can request
+  // a register write without needing to copy whole arrays.
+  reg        v_we_a;
+  reg [3:0]  v_waddr_a;
+  reg [7:0]  v_wdata_a;
+  reg        v_we_b;
+  reg [3:0]  v_waddr_b;
+  reg [7:0]  v_wdata_b;
 
-            case(op)
-              4'h1: begin
-                // 1nnn: Jump to address nnn.
-                pc_next = nnn;
+  reg        stack_we;
+  reg [3:0]  stack_waddr;
+  reg [11:0] stack_wdata;
+
+  // ------------------------------------------------------------
+  // Combinational block ("always @*"):
+  //
+  // Think of this as *pure logic*, like a big function.
+  // It looks at the current inputs (instr, mem_read, key_state, vblank, etc.)
+  // and the current register values (PC, I, V[], state, ...) and computes what
+  // we *want* everything to be on the *next* clock edge:
+  //
+  //   - state_next / PC_next / I_next / ...   (next register values)
+  //   - mem_addr_next / disp_draw_we_next / ... (next output values)
+  //
+  // Important: this block does not "store" anything by itself; it just decides.
+  //
+  // This is the first half of the common 2-process FSM pattern:
+  //   1) combinational: decide next values
+  //   2) sequential:    commit next values on the clock edge
+  //
+  // ------------------------------------------------------------
+  always @* begin : comb
+    // Temporary combinational variables (declared here so they are not latched).
+    //
+    // "Latched" in this context means: if we *don't* assign a variable on every
+    // possible path through an `always @*` block, the only way hardware can
+    // match that behavior is by inserting storage so the variable can "remember"
+    // its old value. That storage is a *level-sensitive latch*.
+    //
+    // We generally do NOT want latches in this design (they complicate timing and
+    // can cause sim-vs-hardware surprises), so every temporary below gets a safe
+    // default value. If a later case/if wants a different value, it overrides the
+    // default. This pattern keeps the whole block purely combinational.
+    reg [11:0] pc_target;
+    reg        advance_pc;
+    reg [8:0]  sum_tmp;
+    reg        no_borrow_tmp;
+    reg [7:0]  vy_tmp;
+    reg [3:0]  key_tmp;
+    reg [7:0]  vx_tmp;
+    reg [7:0]  hundreds_tmp;
+    reg [7:0]  rem_tmp;
+    reg [7:0]  tens_tmp;
+    reg [7:0]  ones_tmp;
+    reg        collision_total;
+    reg [3:0]  pressed_key;
+    reg        found_key;
+    integer i;
+
+    // Defaults for temporaries (prevents latch warnings).
+    pc_target = PC + 12'd2;
+    advance_pc = 1'b1;
+    sum_tmp = 9'd0;
+    no_borrow_tmp = 1'b0;
+    vy_tmp = 8'd0;
+    key_tmp = 4'd0;
+    vx_tmp = 8'd0;
+    hundreds_tmp = 8'd0;
+    rem_tmp = 8'd0;
+    tens_tmp = 8'd0;
+    ones_tmp = 8'd0;
+    collision_total = 1'b0;
+    pressed_key = 4'd0;
+    found_key = 1'b0;
+
+    // Defaults: hold registers unless explicitly changed below.
+    state_next = state;
+    PC_next = PC;
+    I_next = I;
+    SP_next = SP;
+
+    instr_next = instr;
+    hi_next = hi;
+    lo_next = lo;
+
+    draw_x_next = draw_x;
+    draw_y_next = draw_y;
+    draw_n_next = draw_n;
+    draw_row_next = draw_row;
+    draw_collision_next = draw_collision;
+    pc_after_next = pc_after;
+
+    store_base_next = store_base;
+    store_x_next = store_x;
+    store_idx_next = store_idx;
+
+    load_base_next = load_base;
+    load_x_next = load_x;
+    load_idx_next = load_idx;
+
+    bcd_base_next = bcd_base;
+    bcd_idx_next = bcd_idx;
+    bcd_tens_next = bcd_tens;
+    bcd_ones_next = bcd_ones;
+
+    wait_key_x_next = wait_key_x;
+
+    // Outputs default to "inactive pulses".
+    mem_addr_next = mem_addr;
+    mem_we_next = 1'b0;
+    mem_write_next = mem_write;
+
+    disp_clear_next = 1'b0;
+    disp_draw_we_next = 1'b0;
+    disp_draw_x_next = disp_draw_x;
+    disp_draw_y_next = disp_draw_y;
+    disp_draw_byte_next = disp_draw_byte;
+
+    key_wait_next = 1'b0;
+    key_wait_reg_next = key_wait_reg;
+
+    // No writes to V[] or stack[] unless requested.
+    v_we_a = 1'b0;
+    v_waddr_a = 4'd0;
+    v_wdata_a = 8'd0;
+    v_we_b = 1'b0;
+    v_waddr_b = 4'd0;
+    v_wdata_b = 8'd0;
+
+    stack_we = 1'b0;
+    stack_waddr = 4'd0;
+    stack_wdata = 12'd0;
+
+    case (state)
+      // ----------------------------
+      // Instruction fetch (two bytes).
+      ST_FETCH_HI_WAIT: begin
+        state_next = ST_FETCH_HI_LATCH;
+      end
+
+      ST_FETCH_HI_LATCH: begin
+        // `mem_read` now contains the byte at `mem_addr` (which was set earlier).
+        hi_next = mem_read;
+        mem_addr_next = mem_addr + 12'd1; // point to low byte
+        state_next = ST_FETCH_LO_WAIT;
+      end
+
+      ST_FETCH_LO_WAIT: begin
+        state_next = ST_FETCH_LO_LATCH;
+      end
+
+      ST_FETCH_LO_LATCH: begin
+        lo_next = mem_read;
+        instr_next = {hi, mem_read};
+        state_next = ST_EXEC;
+      end
+
+      // ----------------------------
+      // Decode/execute one opcode.
+      ST_EXEC: begin
+        case (op)
+          4'h0: begin
+            if (instr == 16'h00E0) begin
+              // 00E0: CLS (clear screen).
+              disp_clear_next = 1'b1;
+            end else if (instr == 16'h00EE) begin
+              // 00EE: RET (return from subroutine).
+              if (SP != 0) begin
+                SP_next = SP - 4'd1;
+                pc_target = stack[SP - 4'd1];
               end
-              
+            end
+          end
+
+          4'h1: begin
+            // 1nnn: JP addr
+            pc_target = nnn;
+          end
+
+          4'h2: begin
+            // 2nnn: CALL addr
+            //
+            // Push return address (PC+2) to stack[SP], then SP++.
+            stack_we = 1'b1;
+            stack_waddr = SP;
+            stack_wdata = pc_target;
+            SP_next = SP + 4'd1;
+            pc_target = nnn;
+          end
+
+          4'h3: begin
+            // 3xnn: SE Vx, byte (skip next if equal)
+            if (V[x] == kk) begin
+              pc_target = PC + 12'd4;
+            end
+          end
+
+          4'h4: begin
+            // 4xnn: SNE Vx, byte (skip next if not equal)
+            if (V[x] != kk) begin
+              pc_target = PC + 12'd4;
+            end
+          end
+
+          4'h5: begin
+            // 5xy0: SE Vx, Vy
+            if (instr[3:0] == 4'h0) begin
+              if (V[x] == V[y]) begin
+                pc_target = PC + 12'd4;
+              end
+            end
+          end
+
+          4'h6: begin
+            // 6xnn: LD Vx, byte
+            v_we_a = 1'b1;
+            v_waddr_a = x;
+            v_wdata_a = kk;
+          end
+
+          4'h7: begin
+            // 7xnn: ADD Vx, byte (no carry flag)
+            v_we_a = 1'b1;
+            v_waddr_a = x;
+            v_wdata_a = V[x] + kk;
+          end
+
+          4'h8: begin
+            case (instr[3:0])
+              4'h0: begin
+                // 8xy0: LD Vx, Vy
+                v_we_a = 1'b1;
+                v_waddr_a = x;
+                v_wdata_a = V[y];
+              end
+
+              4'h1: begin
+                // 8xy1: OR Vx, Vy
+                v_we_a = 1'b1;
+                v_waddr_a = x;
+                v_wdata_a = V[x] | V[y];
+              end
+
               4'h2: begin
-                // 2nnn: Call subroutine at nnn (push return address onto stack).
-                stack[SP] <= pc_next;
-                SP <= SP + 1;
-                pc_next = nnn;
+                // 8xy2: AND Vx, Vy
+                v_we_a = 1'b1;
+                v_waddr_a = x;
+                v_wdata_a = V[x] & V[y];
               end
 
               4'h3: begin
-                // 3xnn: Skip next instruction if Vx == kk.
-                if(V[x] == kk) begin
-                  pc_next = PC + 4;
-                end
+                // 8xy3: XOR Vx, Vy
+                v_we_a = 1'b1;
+                v_waddr_a = x;
+                v_wdata_a = V[x] ^ V[y];
               end
 
               4'h4: begin
-                // 4xnn: Skip next instruction if Vx != kk.
-                if(V[x] != kk) begin
-                  pc_next = PC + 4;
-                end
+                // 8xy4: ADD Vx, Vy; VF = carry
+                sum_tmp = V[x] + V[y];
+                v_we_a = 1'b1;
+                v_waddr_a = x;
+                v_wdata_a = sum_tmp[7:0];
+                v_we_b = 1'b1;
+                v_waddr_b = 4'hF;
+                v_wdata_b = {7'd0, sum_tmp[8]};
               end
 
               4'h5: begin
-                // 5xy0: Skip next instruction if Vx == Vy.
-                if(instr[3:0] == 4'h0) begin
-                  if(V[x] == V[y]) begin
-                    pc_next = PC + 4;
-                  end
-                end
+                // 8xy5: SUB Vx, Vy; VF = !borrow
+                no_borrow_tmp = (V[x] >= V[y]);
+                v_we_a = 1'b1;
+                v_waddr_a = x;
+                v_wdata_a = V[x] - V[y];
+                v_we_b = 1'b1;
+                v_waddr_b = 4'hF;
+                v_wdata_b = {7'd0, no_borrow_tmp};
               end
 
               4'h6: begin
-                V[x] <= kk;
+                // 8xy6: SHR Vx, Vy; VF = LSB of Vy
+                vy_tmp = V[y];
+                v_we_a = 1'b1;
+                v_waddr_a = x;
+                v_wdata_a = vy_tmp >> 1;
+                v_we_b = 1'b1;
+                v_waddr_b = 4'hF;
+                v_wdata_b = {7'd0, vy_tmp[0]};
               end
 
               4'h7: begin
-                // 7xnn: Add kk to Vx (no carry flag).
-                V[x] <= V[x] + kk;
-              end
-
-              4'h8: begin
-                case(instr[3:0])
-                  4'h0: begin
-                    // 8xy0: Set Vx = Vy.
-                    V[x] <= V[y];
-                  end
-
-                  4'h1: begin
-                    // 8xy1: Set Vx = Vx OR Vy.
-                    V[x] <= V[x] | V[y];
-                  end
-
-                  4'h2: begin
-                    // 8xy2: Set Vx = Vx AND Vy.
-                    V[x] <= V[x] & V[y];
-                  end
-
-                  4'h3: begin
-                    // 8xy3: Set Vx = Vx XOR Vy.
-                    V[x] <= V[x] ^ V[y];
-                  end
-
-                  4'h4: begin
-                    // 8xy4: Set Vx = Vx + Vy, set VF = carry.
-                    reg [8:0] sum;
-                    sum = V[x] + V[y];
-                    V[x] <= sum[7:0];
-                    V[15] <= {7'd0, sum[8]};
-                  end
-
-                  4'h5: begin
-                    // 8xy5: Set Vx = Vx - Vy, set VF = !borrow.
-                    reg no_borrow;
-                    no_borrow = (V[x] >= V[y]);
-                    V[x] <= V[x] - V[y];
-                    V[15] <= {7'd0, no_borrow};
-                  end
-
-                  4'h6: begin
-                    // 8xy6: Set Vx = Vy >> 1, set VF = LSB of Vy.
-                    reg [7:0] vy;
-                    vy = V[y];
-                    V[x] <= vy >> 1;
-                    V[15] <= {7'd0, vy[0]};
-                  end
-
-                  4'h7: begin
-                    // 8xy7: Set Vx = Vy - Vx, set VF = !borrow.
-                    reg no_borrow;
-                    no_borrow = (V[y] >= V[x]);
-                    V[x] <= V[y] - V[x];
-                    V[15] <= {7'd0, no_borrow};
-                  end
-
-                  4'hE: begin
-                    // 8xyE: Set Vx = Vy << 1, set VF = MSB of Vy.
-                    reg [7:0] vy;
-                    vy = V[y];
-                    V[x] <= vy << 1;
-                    V[15] <= {7'd0, vy[7]};
-                  end
-
-                  default: begin
-                  end
-                endcase
-              end
-
-              4'h9: begin
-                // 9xy0: Skip next instruction if Vx != Vy.
-                if(instr[3:0] == 4'h0) begin
-                  if(V[x] != V[y]) begin
-                    pc_next = PC + 4;
-                  end
-                end
-              end
-
-              4'h0: begin
-                if(instr == 16'h00e0) begin
-                  disp_clear <= 1;
-                end else if(instr == 16'h00ee) begin
-                  // 00EE: Return from subroutine.
-                  if(SP != 0) begin
-                    SP <= SP - 1;
-                    pc_next = stack[SP - 1];
-                  end
-                end
-              end
-
-              4'hA: begin
-                I <= nnn;
-              end
-
-              4'hD: begin
-                draw_x <= V[x][5:0];
-                draw_y <= V[y][4:0];
-                draw_n <= instr[3:0];
-                draw_row <= 0;
-                draw_collision <= 0;
-                pc_after <= pc_next;
-                if(vblank) begin
-                  mem_addr <= I;
-                  state <= S_DRAW_FETCH;
-                  ram_wait <= 1;
-                end else begin
-                  state <= S_WAIT_VBLANK;
-                end
-                advance_pc = 1'b0;
+                // 8xy7: SUBN Vx, Vy; VF = !borrow
+                no_borrow_tmp = (V[y] >= V[x]);
+                v_we_a = 1'b1;
+                v_waddr_a = x;
+                v_wdata_a = V[y] - V[x];
+                v_we_b = 1'b1;
+                v_waddr_b = 4'hF;
+                v_wdata_b = {7'd0, no_borrow_tmp};
               end
 
               4'hE: begin
-                // Ex9E: Skip next instruction if key with the value of Vx is pressed.
-                // ExA1: Skip next instruction if key with the value of Vx is NOT pressed.
-                reg [3:0] key;
-                key = V[x][3:0];
-                if(kk == 8'h9E) begin
-                  if(key_state[key]) begin
-                    pc_next = PC + 4;
-                  end
-                end else if(kk == 8'hA1) begin
-                  if(!key_state[key]) begin
-                    pc_next = PC + 4;
-                  end
-                end
-              end
-              
-              4'hF: begin
-                if(kk == 8'h0A) begin
-                  // Fx0A: Wait for a key press, store the key index in Vx.
-                  wait_key_x <= x;
-                  key_wait_reg <= x;
-                  pc_after <= pc_next;
-                  state <= S_WAIT_KEY;
-                  advance_pc = 1'b0;
-                end else if(kk == 8'h1E) begin
-                  // Fx1E: Add Vx to I.
-                  I <= I + {4'd0, V[x]};
-                end else if(kk == 8'h33) begin
-                  // Fx33: Store BCD of Vx at memory[I], [I+1], [I+2] (I unchanged).
-                  reg [7:0] vx;
-                  reg [7:0] hundreds;
-                  reg [7:0] rem;
-                  reg [7:0] tens;
-                  reg [7:0] ones;
-
-                  vx = V[x];
-                  hundreds = vx / 8'd100;
-                  rem = vx % 8'd100;
-                  tens = rem / 8'd10;
-                  ones = rem % 8'd10;
-
-                  bcd_base <= I;
-                  bcd_idx <= 2'd1;
-                  bcd_tens <= tens;
-                  bcd_ones <= ones;
-                  pc_after <= pc_next;
-
-                  mem_addr <= I;
-                  mem_write <= hundreds;
-                  mem_we <= 1;
-
-                  state <= S_STORE_BCD;
-                  advance_pc = 1'b0;
-                end else if(kk == 8'h55) begin
-                  // Fx55: Store V0..Vx to memory starting at I (I increments by x+1).
-                  store_base <= I;
-                  store_x <= {1'b0, x};
-                  store_idx <= 5'd1;
-                  pc_after <= pc_next;
-
-                  mem_addr <= I;
-                  mem_write <= V[0];
-                  mem_we <= 1;
-
-                  state <= S_STORE_REGS;
-                  advance_pc = 1'b0;
-                end else if(kk == 8'h65) begin
-                  // Fx65: Load V0..Vx from memory starting at I (I increments by x+1).
-                  load_base <= I;
-                  load_x <= {1'b0, x};
-                  load_idx <= 5'd0;
-                  pc_after <= pc_next;
-
-                  mem_addr <= I;
-                  state <= S_LOAD_REGS;
-                  ram_wait <= 1;
-                  advance_pc = 1'b0;
-                end
+                // 8xyE: SHL Vx, Vy; VF = MSB of Vy
+                vy_tmp = V[y];
+                v_we_a = 1'b1;
+                v_waddr_a = x;
+                v_wdata_a = vy_tmp << 1;
+                v_we_b = 1'b1;
+                v_waddr_b = 4'hF;
+                v_wdata_b = {7'd0, vy_tmp[7]};
               end
 
               default: begin
               end
             endcase
-
-            if(advance_pc) begin
-              PC <= pc_next;
-              mem_addr <= pc_next;
-              state <= S_FETCH_HI;
-              ram_wait <= 1;
-            end
           end
 
-          S_DRAW_APPLY: begin
-            reg [5:0] row_sum;
-            row_sum = {1'b0, draw_y} + {2'b00, draw_row};
-            disp_draw_we <= 1;
-            disp_draw_x <= draw_x;
-            disp_draw_y <= row_sum[4:0];
-            disp_draw_byte <= mem_read;
-            state <= S_DRAW_WAIT;
-          end
-
-          S_DRAW_WAIT: begin
-            // allow display to perform write/collision this cycle
-            state <= S_DRAW_CAPTURE;
-          end
-
-          S_DRAW_CAPTURE: begin
-            draw_collision <= draw_collision | disp_draw_collision;
-            if(draw_row + 1 < draw_n) begin
-              draw_row <= draw_row + 1;
-              mem_addr <= I + {8'd0, draw_row} + 12'd1;
-              state <= S_DRAW_FETCH;
-              ram_wait <= 1;
-            end else begin
-              V[15] <= {7'd0, (draw_collision | disp_draw_collision)};
-              PC <= pc_after;
-              mem_addr <= pc_after;
-              state <= S_FETCH_HI;
-              ram_wait <= 1;
-            end
-          end
-
-          S_DRAW_FETCH: begin
-            state <= S_DRAW_APPLY;
-          end
-
-          S_WAIT_VBLANK: begin
-            if(vblank) begin
-              mem_addr <= I;
-              state <= S_DRAW_FETCH;
-              ram_wait <= 1;
-            end
-          end
-          
-          S_STORE_REGS: begin
-            if(store_idx <= store_x) begin
-              mem_addr <= store_base + {7'd0, store_idx};
-              mem_write <= V[store_idx[3:0]];
-              mem_we <= 1;
-              store_idx <= store_idx + 1;
-            end else begin
-              mem_we <= 0;
-              I <= store_base + {7'd0, store_x} + 12'd1;
-              PC <= pc_after;
-              mem_addr <= pc_after;
-              state <= S_FETCH_HI;
-              ram_wait <= 1;
-            end
-          end
-          
-          S_LOAD_REGS: begin
-            V[load_idx[3:0]] <= mem_read;
-            if(load_idx < load_x) begin
-              load_idx <= load_idx + 1;
-              mem_addr <= load_base + {7'd0, load_idx} + 12'd1;
-              ram_wait <= 1;
-            end else begin
-              I <= load_base + {7'd0, load_x} + 12'd1;
-              PC <= pc_after;
-              mem_addr <= pc_after;
-              state <= S_FETCH_HI;
-              ram_wait <= 1;
-            end
-          end
-
-          S_STORE_BCD: begin
-            if(bcd_idx == 2'd1) begin
-              mem_addr <= bcd_base + 12'd1;
-              mem_write <= bcd_tens;
-              mem_we <= 1;
-              bcd_idx <= 2'd2;
-            end else if(bcd_idx == 2'd2) begin
-              mem_addr <= bcd_base + 12'd2;
-              mem_write <= bcd_ones;
-              mem_we <= 1;
-              bcd_idx <= 2'd3;
-            end else begin
-              PC <= pc_after;
-              mem_addr <= pc_after;
-              state <= S_FETCH_HI;
-              ram_wait <= 1;
-            end
-          end
-
-          S_WAIT_KEY: begin
-            key_wait <= 1;
-            if(key_state != 0) begin
-              reg [3:0] key;
-              reg found;
-              integer i;
-              key = 0;
-              found = 0;
-              for(i = 0; i < 16; i = i + 1) begin
-                if(!found && key_state[i]) begin
-                  key = i[3:0];
-                  found = 1;
-                end
+          4'h9: begin
+            // 9xy0: SNE Vx, Vy
+            if (instr[3:0] == 4'h0) begin
+              if (V[x] != V[y]) begin
+                pc_target = PC + 12'd4;
               end
+            end
+          end
 
-              V[wait_key_x] <= {4'd0, key};
-              PC <= pc_after;
-              mem_addr <= pc_after;
-              state <= S_FETCH_HI;
-              ram_wait <= 1;
+          4'hA: begin
+            // Annn: LD I, addr
+            I_next = nnn;
+          end
+
+          4'hD: begin
+            // Dxyn: DRW Vx, Vy, nibble
+            //
+            // We wait for vblank (one pulse per frame) before drawing. This makes
+            // animation rate deterministic and avoids tearing.
+            draw_x_next = V[x][5:0];
+            draw_y_next = V[y][4:0];
+            draw_n_next = instr[3:0];
+            draw_row_next = 4'd0;
+            draw_collision_next = 1'b0;
+            pc_after_next = pc_target; // PC+2
+
+            if (vblank) begin
+              mem_addr_next = I;
+              state_next = ST_DRAW_MEM_WAIT;
+            end else begin
+              state_next = ST_WAIT_VBLANK;
+            end
+
+            advance_pc = 1'b0;
+          end
+
+          4'hE: begin
+            // Ex9E: SKP Vx (skip if key pressed)
+            // ExA1: SKNP Vx (skip if key not pressed)
+            key_tmp = V[x][3:0];
+            if (kk == 8'h9E) begin
+              if (key_state[key_tmp]) begin
+                pc_target = PC + 12'd4;
+              end
+            end else if (kk == 8'hA1) begin
+              if (!key_state[key_tmp]) begin
+                pc_target = PC + 12'd4;
+              end
+            end
+          end
+
+          4'hF: begin
+            if (kk == 8'h0A) begin
+              // Fx0A: LD Vx, K (wait for key press)
+              wait_key_x_next = x;
+              key_wait_reg_next = x;
+              pc_after_next = pc_target;
+              state_next = ST_WAIT_KEY;
+              advance_pc = 1'b0;
+            end else if (kk == 8'h1E) begin
+              // Fx1E: ADD I, Vx
+              I_next = I + {4'd0, V[x]};
+            end else if (kk == 8'h33) begin
+              // Fx33: Store BCD(Vx) at [I], [I+1], [I+2] (I unchanged)
+              vx_tmp = V[x];
+              hundreds_tmp = vx_tmp / 8'd100;
+              rem_tmp = vx_tmp % 8'd100;
+              tens_tmp = rem_tmp / 8'd10;
+              ones_tmp = rem_tmp % 8'd10;
+
+              bcd_base_next = I;
+              bcd_idx_next = 2'd1;
+              bcd_tens_next = tens_tmp;
+              bcd_ones_next = ones_tmp;
+              pc_after_next = pc_target;
+
+              mem_addr_next = I;
+              mem_write_next = hundreds_tmp;
+              mem_we_next = 1'b1;
+
+              state_next = ST_STORE_BCD;
+              advance_pc = 1'b0;
+            end else if (kk == 8'h55) begin
+              // Fx55: Store V0..Vx starting at [I], then I += x+1.
+              //
+              // NOTE: RAM writes are synchronous; we keep mem_we asserted long
+              // enough that the *last* byte still commits on the final cycle.
+              store_base_next = I;
+              store_x_next = {1'b0, x};
+              store_idx_next = 5'd1;
+              pc_after_next = pc_target;
+
+              mem_addr_next = I;
+              mem_write_next = V[0];
+              mem_we_next = 1'b1;
+
+              state_next = ST_STORE_REGS;
+              advance_pc = 1'b0;
+            end else if (kk == 8'h65) begin
+              // Fx65: Load V0..Vx from [I], then I += x+1.
+              load_base_next = I;
+              load_x_next = {1'b0, x};
+              load_idx_next = 5'd0;
+              pc_after_next = pc_target;
+
+              mem_addr_next = I;
+              state_next = ST_LOAD_WAIT;
+              advance_pc = 1'b0;
             end
           end
 
           default: begin
-            state <= S_FETCH_HI;
           end
         endcase
+
+        // Common "advance to next instruction" path.
+        if (advance_pc) begin
+          PC_next = pc_target;
+          mem_addr_next = pc_target;
+          state_next = ST_FETCH_HI_WAIT;
+        end
+      end
+
+      // ----------------------------
+      // DXYN draw FSM.
+      ST_WAIT_VBLANK: begin
+        if (vblank) begin
+          mem_addr_next = I;
+          state_next = ST_DRAW_MEM_WAIT;
+        end
+      end
+
+      ST_DRAW_MEM_WAIT: begin
+        // Wait for sprite byte to appear on mem_read.
+        state_next = ST_DRAW_ISSUE;
+      end
+
+      ST_DRAW_ISSUE: begin
+        // Drive display write signals. The display module is synchronous too,
+        // so it will *apply* this write on the next clock edge.
+        disp_draw_we_next = 1'b1;
+        disp_draw_x_next = draw_x;
+        // draw_y is 0..31, draw_row is 0..15; we wrap at 32 by truncating to 5 bits.
+        disp_draw_y_next = (draw_y + draw_row);
+        disp_draw_byte_next = mem_read;
+        state_next = ST_DRAW_WAIT;
+      end
+
+      ST_DRAW_WAIT: begin
+        // Display performs XOR write + updates disp_draw_collision this cycle.
+        state_next = ST_DRAW_CAPTURE;
+      end
+
+      ST_DRAW_CAPTURE: begin
+        collision_total = draw_collision | disp_draw_collision;
+        draw_collision_next = collision_total;
+
+        if (draw_row + 4'd1 < draw_n) begin
+          draw_row_next = draw_row + 4'd1;
+          mem_addr_next = I + {8'd0, draw_row} + 12'd1; // next sprite row
+          state_next = ST_DRAW_MEM_WAIT;
+        end else begin
+          // Done: VF = collision flag; then advance PC.
+          v_we_b = 1'b1;
+          v_waddr_b = 4'hF;
+          v_wdata_b = {7'd0, collision_total};
+
+          PC_next = pc_after;
+          mem_addr_next = pc_after;
+          state_next = ST_FETCH_HI_WAIT;
+        end
+      end
+
+      // ----------------------------
+      // Fx55: store V0..Vx. Writes are pipelined: the RAM commits the write
+      // from the *previous* cycle's mem_addr/mem_write/mem_we.
+      ST_STORE_REGS: begin
+        if (store_idx <= store_x) begin
+          mem_addr_next = store_base + {7'd0, store_idx};
+          mem_write_next = V[store_idx[3:0]];
+          mem_we_next = 1'b1;
+          store_idx_next = store_idx + 5'd1;
+        end else begin
+          // Last write commits on this cycle (because mem_we was high last cycle).
+          I_next = store_base + {7'd0, store_x} + 12'd1;
+          PC_next = pc_after;
+          mem_addr_next = pc_after;
+          state_next = ST_FETCH_HI_WAIT;
+        end
+      end
+
+      // ----------------------------
+      // Fx65: load V0..Vx from RAM.
+      ST_LOAD_WAIT: begin
+        state_next = ST_LOAD_LATCH;
+      end
+
+      ST_LOAD_LATCH: begin
+        v_we_a = 1'b1;
+        v_waddr_a = load_idx[3:0];
+        v_wdata_a = mem_read;
+
+        if (load_idx < load_x) begin
+          load_idx_next = load_idx + 5'd1;
+          mem_addr_next = load_base + {7'd0, load_idx} + 12'd1;
+          state_next = ST_LOAD_WAIT;
+        end else begin
+          I_next = load_base + {7'd0, load_x} + 12'd1;
+          PC_next = pc_after;
+          mem_addr_next = pc_after;
+          state_next = ST_FETCH_HI_WAIT;
+        end
+      end
+
+      // ----------------------------
+      // Fx33: store BCD digits. Like Fx55, writes are pipelined.
+      ST_STORE_BCD: begin
+        if (bcd_idx == 2'd1) begin
+          mem_addr_next = bcd_base + 12'd1;
+          mem_write_next = bcd_tens;
+          mem_we_next = 1'b1;
+          bcd_idx_next = 2'd2;
+        end else if (bcd_idx == 2'd2) begin
+          mem_addr_next = bcd_base + 12'd2;
+          mem_write_next = bcd_ones;
+          mem_we_next = 1'b1;
+          bcd_idx_next = 2'd3;
+        end else begin
+          PC_next = pc_after;
+          mem_addr_next = pc_after;
+          state_next = ST_FETCH_HI_WAIT;
+        end
+      end
+
+      // ----------------------------
+      // Fx0A: wait for key.
+      ST_WAIT_KEY: begin
+        key_wait_next = 1'b1;
+        if (key_state != 0) begin
+          for (i = 0; i < 16; i = i + 1) begin
+            if (!found_key && key_state[i]) begin
+              pressed_key = i[3:0];
+              found_key = 1'b1;
+            end
+          end
+
+          v_we_a = 1'b1;
+          v_waddr_a = wait_key_x;
+          v_wdata_a = {4'd0, pressed_key};
+
+          PC_next = pc_after;
+          mem_addr_next = pc_after;
+          state_next = ST_FETCH_HI_WAIT;
+        end
+      end
+
+      default: begin
+        state_next = ST_FETCH_HI_WAIT;
+      end
+    endcase
+  end
+
+  // ------------------------------------------------------------
+  // Sequential block ("always @(posedge clk)"):
+  //
+  // This is the *state storage* part. On each rising clock edge it copies the
+  // `_next` signals computed above into the actual registers and output regs.
+  //
+  // If reset is asserted, we load a known initial state instead.
+  //
+  // In software terms, the combinational block "computes a new struct", and this
+  // sequential block "assigns it" once per clock tick.
+  //
+  // ------------------------------------------------------------
+  integer ri;
+  always @(posedge clk) begin
+    if (reset) begin
+      PC <= 12'h200;
+      I <= 12'd0;
+      SP <= 4'd0;
+      mem_addr <= 12'h200;
+      mem_we <= 1'b0;
+      mem_write <= 8'd0;
+      disp_clear <= 1'b1;
+      disp_draw_we <= 1'b0;
+      disp_draw_x <= 6'd0;
+      disp_draw_y <= 5'd0;
+      disp_draw_byte <= 8'd0;
+      key_wait <= 1'b0;
+      key_wait_reg <= 4'd0;
+
+      state <= ST_FETCH_HI_WAIT;
+      instr <= 16'd0;
+      hi <= 8'd0;
+      lo <= 8'd0;
+
+      draw_x <= 6'd0;
+      draw_y <= 5'd0;
+      draw_n <= 4'd0;
+      draw_row <= 4'd0;
+      draw_collision <= 1'b0;
+      pc_after <= 12'd0;
+
+      store_base <= 12'd0;
+      store_x <= 5'd0;
+      store_idx <= 5'd0;
+
+      load_base <= 12'd0;
+      load_x <= 5'd0;
+      load_idx <= 5'd0;
+
+      bcd_base <= 12'd0;
+      bcd_idx <= 2'd0;
+      bcd_tens <= 8'd0;
+      bcd_ones <= 8'd0;
+
+      wait_key_x <= 4'd0;
+
+      for (ri = 0; ri < 16; ri = ri + 1) begin
+        V[ri] <= 8'd0;
+        stack[ri] <= 12'd0;
+      end
+    end else begin
+      // Commit scalar registers.
+      state <= state_next;
+      PC <= PC_next;
+      I <= I_next;
+      SP <= SP_next;
+
+      instr <= instr_next;
+      hi <= hi_next;
+      lo <= lo_next;
+
+      draw_x <= draw_x_next;
+      draw_y <= draw_y_next;
+      draw_n <= draw_n_next;
+      draw_row <= draw_row_next;
+      draw_collision <= draw_collision_next;
+      pc_after <= pc_after_next;
+
+      store_base <= store_base_next;
+      store_x <= store_x_next;
+      store_idx <= store_idx_next;
+
+      load_base <= load_base_next;
+      load_x <= load_x_next;
+      load_idx <= load_idx_next;
+
+      bcd_base <= bcd_base_next;
+      bcd_idx <= bcd_idx_next;
+      bcd_tens <= bcd_tens_next;
+      bcd_ones <= bcd_ones_next;
+
+      wait_key_x <= wait_key_x_next;
+
+      // Commit outputs.
+      mem_addr <= mem_addr_next;
+      mem_we <= mem_we_next;
+      mem_write <= mem_write_next;
+      disp_clear <= disp_clear_next;
+      disp_draw_we <= disp_draw_we_next;
+      disp_draw_x <= disp_draw_x_next;
+      disp_draw_y <= disp_draw_y_next;
+      disp_draw_byte <= disp_draw_byte_next;
+      key_wait <= key_wait_next;
+      key_wait_reg <= key_wait_reg_next;
+
+      // Write V[] and stack[] via the small "ports".
+      if (stack_we) begin
+        stack[stack_waddr] <= stack_wdata;
+      end
+
+      if (v_we_a) begin
+        V[v_waddr_a] <= v_wdata_a;
+      end
+      if (v_we_b) begin
+        V[v_waddr_b] <= v_wdata_b;
       end
     end
   end
