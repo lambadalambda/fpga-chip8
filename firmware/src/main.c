@@ -29,7 +29,8 @@ static const uint32_t kRomStartRow = 6u;
 static const uint32_t kRomVisibleRows = 12u;
 static const uint32_t kAspectRow = kRomStartRow + kRomVisibleRows + 1u;
 static const uint32_t kResetRow = kAspectRow + 1u;
-static const uint32_t kSdRow = kResetRow + 2u;
+static const uint32_t kHideRow = kResetRow + 1u;
+static const uint32_t kSdRow = kHideRow + 2u;
 static const uint32_t kFatRow = kSdRow + 1u;
 static const uint32_t kStatusRow = kFatRow + 2u;
 
@@ -99,6 +100,12 @@ static void draw_reset_row(uint32_t row, uint8_t cursor) {
   uint8_t attr = cursor ? 1u : 0u;
   ui_fill_row(row, attr);
   ui_write_str(2, row, "RESET CHIP-8", attr);
+}
+
+static void draw_hide_row(uint32_t row, uint8_t cursor) {
+  uint8_t attr = cursor ? 1u : 0u;
+  ui_fill_row(row, attr);
+  ui_write_str(2, row, "HIDE MENU", attr);
 }
 
 static void draw_sd_row(uint32_t row, uint8_t sd_ok) {
@@ -185,7 +192,7 @@ static uint8_t scan_roms(void) {
 }
 
 static uint32_t menu_items(uint32_t rom_count) {
-  return (rom_count > 0u) ? (rom_count + 2u) : 2u;  // {roms...} + aspect + reset
+  return (rom_count > 0u) ? (rom_count + 3u) : 3u;  // {roms...} + aspect + reset + hide
 }
 
 static uint32_t aspect_index(uint32_t rom_count) {
@@ -194,6 +201,10 @@ static uint32_t aspect_index(uint32_t rom_count) {
 
 static uint32_t reset_index(uint32_t rom_count) {
   return (rom_count > 0u) ? (rom_count + 1u) : 1u;
+}
+
+static uint32_t hide_index(uint32_t rom_count) {
+  return (rom_count > 0u) ? (rom_count + 2u) : 2u;
 }
 
 static void update_rom_scroll(uint32_t cursor) {
@@ -228,9 +239,11 @@ static void draw_menu(uint32_t cursor, uint32_t selected_rom, uint8_t aspect_4_3
 
   uint32_t a_idx = aspect_index(g_rom_count);
   uint32_t r_idx = reset_index(g_rom_count);
+  uint32_t h_idx = hide_index(g_rom_count);
 
   draw_aspect_row(kAspectRow, cursor == a_idx, aspect_4_3);
   draw_reset_row(kResetRow, cursor == r_idx);
+  draw_hide_row(kHideRow, cursor == h_idx);
   draw_sd_row(kSdRow, sd_ok);
   draw_fat_row(kFatRow, fat_ok);
 
@@ -238,13 +251,17 @@ static void draw_menu(uint32_t cursor, uint32_t selected_rom, uint8_t aspect_4_3
   ui_write_str(2, 42, "S1: SELECT   S2: NEXT", 0);
 }
 
-static void chip8_set_control_bits(uint8_t aspect_4_3, uint8_t selected_rom, uint8_t run) {
+static void chip8_set_control_bits(uint8_t aspect_4_3, uint8_t selected_rom, uint8_t run, uint8_t ui_enable) {
   // mmio_reg is also used to drive LEDs on the Nano20K top:
   // - bit0: aspect (4:3)
   // - bit1: CHIP-8 reset request (pulse, edge-detected in hardware)
   // - bit2: CHIP-8 run enable (hold high once ROM is loaded)
   // - bits[4:3]: selected ROM index (debug/visibility)
-  g_mmio_ctrl = ((uint32_t)aspect_4_3 & 1u) | (((uint32_t)selected_rom & 3u) << 3) | (((uint32_t)run & 1u) << 2);
+  // - bit5: UI overlay enable (1 = show menu, 0 = hide)
+  g_mmio_ctrl = ((uint32_t)aspect_4_3 & 1u) |
+                (((uint32_t)selected_rom & 3u) << 3) |
+                (((uint32_t)run & 1u) << 2) |
+                (((uint32_t)ui_enable & 1u) << 5);
   mmio_write(kMmioReg, g_mmio_ctrl);
 }
 
@@ -323,9 +340,10 @@ int main(void) {
   uint8_t sd_ok = 0;
   uint8_t fat_ok = 0;
   uint8_t chip8_run = 0;
+  uint8_t menu_visible = 1;
 
   // Keep CHIP-8 held in reset until we've loaded a ROM (future: from SD).
-  chip8_set_control_bits(aspect_4_3, selected_rom, chip8_run);
+  chip8_set_control_bits(aspect_4_3, selected_rom, chip8_run, menu_visible);
 
   draw_status_row(kStatusRow, "SD: INIT...");
   sd_ok = (uint8_t)sd_card_init();
@@ -343,6 +361,18 @@ int main(void) {
 
   while (1) {
     uint32_t events = read_button_events();
+    if (!menu_visible) {
+      // While the menu is hidden, any button press brings it back.
+      if (events) {
+        menu_visible = 1;
+        chip8_set_control_bits(aspect_4_3, selected_rom, chip8_run, menu_visible);
+        draw_menu(cursor, selected_rom, aspect_4_3, sd_ok, fat_ok);
+        delay_cycles(200000);
+      }
+      delay_cycles(20000);
+      continue;
+    }
+
     if (events & 0x2u) {  // S2: NEXT
       cursor = (cursor + 1u) % menu_items(g_rom_count);
       update_rom_scroll(cursor);
@@ -353,11 +383,12 @@ int main(void) {
     if (events & 0x1u) {  // S1: SELECT
       uint32_t a_idx = aspect_index(g_rom_count);
       uint32_t r_idx = reset_index(g_rom_count);
+      uint32_t h_idx = hide_index(g_rom_count);
 
       if (g_rom_count > 0u && cursor < g_rom_count) {
         selected_rom = cursor;
         chip8_run = 0;
-        chip8_set_control_bits(aspect_4_3, selected_rom, chip8_run);
+        chip8_set_control_bits(aspect_4_3, selected_rom, chip8_run, menu_visible);
 
         if (!fat_ok) {
           draw_status_row(kStatusRow, "ERROR: FAT NOT MOUNTED");
@@ -374,17 +405,26 @@ int main(void) {
             // Start the CHIP-8 core. The FPGA also asserts a short reset when
             // soc_run rises (soc_mmio_reg[2]).
             chip8_run = 1;
+            menu_visible = 0;
           }
         }
       } else if (cursor == a_idx) {
         aspect_4_3 ^= 1u;
       } else if (cursor == r_idx) {
         chip8_pulse_reset();
+      } else if (cursor == h_idx) {
+        if (chip8_run) {
+          menu_visible = 0;
+        } else {
+          draw_status_row(kStatusRow, "NO ROM RUNNING");
+        }
       }
 
-      chip8_set_control_bits(aspect_4_3, selected_rom, chip8_run);
+      chip8_set_control_bits(aspect_4_3, selected_rom, chip8_run, menu_visible);
 
-      draw_menu(cursor, selected_rom, aspect_4_3, sd_ok, fat_ok);
+      if (menu_visible) {
+        draw_menu(cursor, selected_rom, aspect_4_3, sd_ok, fat_ok);
+      }
       delay_cycles(200000);
     }
 
