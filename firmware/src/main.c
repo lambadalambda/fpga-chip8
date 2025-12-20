@@ -4,41 +4,54 @@ static inline void mmio_write(uint32_t addr, uint32_t value) {
   *(volatile uint32_t*)addr = value;
 }
 
-// Placeholder UART address for bring-up (to be implemented in hardware later).
-static const uint32_t kUartTx = 0x60000000u;
-static const uint32_t kOverlayPixel = 0x60000004u;
-static const uint32_t kOverlayClear = 0x60000008u;
-
-static inline void overlay_clear(void) { mmio_write(kOverlayClear, 1); }
-
-static inline void overlay_set_pixel(uint8_t x, uint8_t y, uint8_t on) {
-  // Pack {val,y,x} into one word:
-  //   bits[5:0]   x (0..63)
-  //   bits[10:6]  y (0..31)
-  //   bit [11]    value (1=on, 0=off)
-  uint32_t v = ((uint32_t)(x & 0x3F)) | ((uint32_t)(y & 0x1F) << 6) |
-               ((uint32_t)(on ? 1u : 0u) << 11);
-  mmio_write(kOverlayPixel, v);
+static inline uint32_t mmio_read(uint32_t addr) {
+  return *(volatile uint32_t*)addr;
 }
 
-static void overlay_draw_border(void) {
-  overlay_clear();
+// SoC MMIO map (see soc/picorv32_soc.v).
+static const uint32_t kMmioReg = 0x60000000u;     // debug register (printed by the sim)
+static const uint32_t kUiClear = 0x60000004u;     // write: start clear, read bit0: busy
+static const uint32_t kUiTileBase = 0x61000000u;  // tile RAM: 0x6100_0000 + idx*4
 
-  for (uint8_t x = 0; x < 64; ++x) {
-    overlay_set_pixel(x, 0, 1);
-    overlay_set_pixel(x, 31, 1);
+static const uint32_t kUiCols = 80u;
+
+static inline void ui_clear(void) {
+  mmio_write(kUiClear, 1u);
+  while (mmio_read(kUiClear) & 1u) {
+    // wait
   }
-  for (uint8_t y = 0; y < 32; ++y) {
-    overlay_set_pixel(0, y, 1);
-    overlay_set_pixel(63, y, 1);
+}
+
+static inline void ui_put_cell(uint32_t col, uint32_t row, uint8_t ch, uint8_t attr) {
+  uint32_t idx = row * kUiCols + col;
+  uint32_t addr = kUiTileBase + (idx * 4u);
+  uint32_t v = ((uint32_t)attr << 8) | (uint32_t)ch;
+  mmio_write(addr, v);
+}
+
+static void ui_write_str(uint32_t col, uint32_t row, const char* s, uint8_t attr) {
+  for (uint32_t i = 0; s[i] != '\0'; ++i) {
+    uint32_t x = col + i;
+    if (x >= kUiCols) break;
+    ui_put_cell(x, row, (uint8_t)s[i], attr);
   }
 }
 
 int main(void) {
-  // Tiny “alive” loop: repeatedly write a character to a future UART TX register.
-  // (Harmless if UART isn't implemented yet.)
-  overlay_draw_border();
-  mmio_write(kUartTx, (uint32_t)'H');
+  // Draw a simple text UI (full-screen tilemap rendered by the FPGA).
+  ui_clear();
+
+  ui_write_str(2, 2, "FPGA CHIP-8", 0);
+  ui_write_str(2, 4, "ROM SELECT", 1);  // highlighted
+
+  ui_write_str(2, 6, "> HEART_MONITOR.CH8", 0);
+  ui_write_str(2, 7, "  1-CHIP8-LOGO.CH8", 0);
+  ui_write_str(2, 8, "  5-QUIRKS.CH8", 0);
+
+  ui_write_str(2, 42, "S1: NEXT   S2: SELECT", 0);
+
+  // Tiny “alive” signal for the simulator's log.
+  mmio_write(kMmioReg, (uint32_t)'H');
 
   while (1) {
     for (volatile uint32_t i = 0; i < 50000; ++i) {
