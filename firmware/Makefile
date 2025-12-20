@@ -18,7 +18,8 @@ SRCS := \
   src/sd_card.c \
   src/fatfs_diskio.c \
   src/string.c \
-  $(FATFS_DIR)/ff.c
+  $(FATFS_DIR)/ff.c \
+  $(FATFS_DIR)/ffunicode.c
 
 OBJS := $(foreach s,$(SRCS),$(BUILD_DIR)/$(basename $(notdir $(s))).o)
 
@@ -27,6 +28,7 @@ CFLAGS := \
   -O2 -g3 \
   -ffreestanding -fno-builtin \
   -ffunction-sections -fdata-sections \
+  -MMD -MP \
   -Wall -Wextra \
   -I. -I$(FATFS_DIR)
 
@@ -82,3 +84,5 @@ docker-image:
 
 docker: docker-image
 	docker run --rm -v "$(CURDIR)/..:/repo" -w /repo/firmware $(DOCKER_IMAGE) make
+
+-include $(OBJS:.o=.d)
