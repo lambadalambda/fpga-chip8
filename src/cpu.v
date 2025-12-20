@@ -71,8 +71,11 @@ module cpu (
   // Draw bookkeeping
   reg [6:0] draw_x;
   reg [5:0] draw_y;
-  reg [3:0] draw_n;
-  reg [3:0] draw_row;
+  reg [4:0] draw_n;  // number of rows to draw (1..16); Dxy0 uses 16
+  reg [4:0] draw_row;
+  reg draw_wide;     // 1 when drawing 16-pixel-wide sprites (hires Dxy0)
+  reg draw_phase;    // 0=first byte, 1=second byte (wide sprites only)
+  reg [11:0] draw_base;
   reg draw_collision;
   reg [11:0] pc_after;
 
@@ -160,8 +163,11 @@ module cpu (
 
   reg [6:0]  draw_x_next;
   reg [5:0]  draw_y_next;
-  reg [3:0]  draw_n_next;
-  reg [3:0]  draw_row_next;
+  reg [4:0]  draw_n_next;
+  reg [4:0]  draw_row_next;
+  reg         draw_wide_next;
+  reg         draw_phase_next;
+  reg [11:0] draw_base_next;
   reg         draw_collision_next;
   reg [11:0] pc_after_next;
 
@@ -306,6 +312,9 @@ module cpu (
     draw_y_next = draw_y;
     draw_n_next = draw_n;
     draw_row_next = draw_row;
+    draw_wide_next = draw_wide;
+    draw_phase_next = draw_phase;
+    draw_base_next = draw_base;
     draw_collision_next = draw_collision;
     pc_after_next = pc_after;
 
@@ -616,10 +625,21 @@ module cpu (
             // animation rate deterministic and avoids tearing.
             draw_x_next = V[x][6:0];
             draw_y_next = V[y][5:0];
-            draw_n_next = instr[3:0];
-            draw_row_next = 4'd0;
+            draw_row_next = 5'd0;
+            draw_phase_next = 1'b0;
+            draw_base_next = I;
             draw_collision_next = 1'b0;
             pc_after_next = pc_target; // PC+2
+
+            if (instr[3:0] == 4'd0) begin
+              // Dxy0 (SCHIP): draw a 16-row sprite. In hires mode it's 16x16
+              // (two bytes per row); in lores mode we draw 8x16 (one byte per row).
+              draw_n_next = 5'd16;
+              draw_wide_next = disp_hires;
+            end else begin
+              draw_n_next = {1'b0, instr[3:0]};
+              draw_wide_next = 1'b0;
+            end
 
             if (vblank) begin
               mem_addr_next = I;
@@ -756,7 +776,7 @@ module cpu (
       // DXYN draw FSM.
       ST_WAIT_VBLANK: begin
         if (vblank) begin
-          mem_addr_next = I;
+          mem_addr_next = draw_base;
           state_next = ST_DRAW_MEM_WAIT;
         end
       end
@@ -770,9 +790,9 @@ module cpu (
         // Drive display write signals. The display module is synchronous too,
         // so it will *apply* this write on the next clock edge.
         disp_draw_we_next = 1'b1;
-        disp_draw_x_next = draw_x;
-        // draw_y is 0..31, draw_row is 0..15; we wrap at 32 by truncating to 5 bits.
-        disp_draw_y_next = draw_y + {2'd0, draw_row};
+        disp_draw_x_next = draw_x + ((draw_wide && draw_phase) ? 7'd8 : 7'd0);
+        // Y wrap (32 in lores, 64 in hires) happens in the display module.
+        disp_draw_y_next = draw_y + {1'd0, draw_row};
         disp_draw_byte_next = mem_read;
         state_next = ST_DRAW_WAIT;
       end
@@ -786,9 +806,20 @@ module cpu (
         collision_total = draw_collision | disp_draw_collision;
         draw_collision_next = collision_total;
 
-        if (draw_row + 4'd1 < draw_n) begin
-          draw_row_next = draw_row + 4'd1;
-          mem_addr_next = I + {8'd0, draw_row} + 12'd1; // next sprite row
+        if (draw_wide && !draw_phase) begin
+          // Wide sprite (hires Dxy0): draw the second byte of this row next.
+          draw_phase_next = 1'b1;
+          mem_addr_next = draw_base + ({7'd0, draw_row} << 1) + 12'd1;
+          state_next = ST_DRAW_MEM_WAIT;
+        end else if (draw_row + 5'd1 < draw_n) begin
+          // Next row.
+          draw_row_next = draw_row + 5'd1;
+          draw_phase_next = 1'b0;
+          if (draw_wide) begin
+            mem_addr_next = draw_base + ({7'd0, draw_row + 5'd1} << 1);
+          end else begin
+            mem_addr_next = draw_base + {7'd0, draw_row + 5'd1};
+          end
           state_next = ST_DRAW_MEM_WAIT;
         end else begin
           // Done: VF = collision flag; then advance PC.
@@ -939,8 +970,11 @@ module cpu (
 
       draw_x <= 7'd0;
       draw_y <= 6'd0;
-      draw_n <= 4'd0;
-      draw_row <= 4'd0;
+      draw_n <= 5'd0;
+      draw_row <= 5'd0;
+      draw_wide <= 1'b0;
+      draw_phase <= 1'b0;
+      draw_base <= 12'd0;
       draw_collision <= 1'b0;
       pc_after <= 12'd0;
 
@@ -984,6 +1018,9 @@ module cpu (
       draw_y <= draw_y_next;
       draw_n <= draw_n_next;
       draw_row <= draw_row_next;
+      draw_wide <= draw_wide_next;
+      draw_phase <= draw_phase_next;
+      draw_base <= draw_base_next;
       draw_collision <= draw_collision_next;
       pc_after <= pc_after_next;
 

@@ -28,6 +28,11 @@ def read_pixel(dut, x, y):
     row_val = int(dut.u_display.rows[y].value)
     return (row_val >> (63 - x)) & 1
 
+def read_pixel_hires(dut, x, y):
+    # 128x64 display stored as 128-bit rows; bit 127 is x=0 (MSB), bit 0 is x=127 (LSB).
+    row_val = int(dut.u_display.hi_rows[y].value)
+    return (row_val >> (127 - x)) & 1
+
 def write_opcode(ram, addr, opcode):
     ram[addr].value = (opcode >> 8) & 0xFF
     ram[addr + 1].value = opcode & 0xFF
@@ -1225,6 +1230,64 @@ async def test_00fe_lores_sets_mode_and_clears(dut):
     assert int(dut.u_display.hi_rows[0].value) == 0
 
     await run_until_pc(dut, 0x206)
+    assert int(dut.u_cpu.V[2].value) == 1
+
+
+@cocotb.test()
+async def test_dxy0_draws_16x16_in_hires_and_collides(dut):
+    if not hasattr(dut.u_display, "hi_rows"):
+        raise OSError("hires display memory not implemented yet")
+    if not hasattr(dut.u_cpu, "disp_hires"):
+        raise OSError("hires mode signal not implemented yet")
+    if not hasattr(dut, "vblank"):
+        raise OSError("vblank not implemented yet")
+
+    ram = dut.u_mem.ram
+
+    # Super-CHIP: Dxy0 draws a 16x16 sprite in hires mode (00FF).
+    write_opcode(ram, 0x200, 0x00FF)  # hires
+    write_opcode(ram, 0x202, 0xA300)  # I = 0x300
+    write_opcode(ram, 0x204, 0x6000)  # V0 = 0 (x)
+    write_opcode(ram, 0x206, 0x6100)  # V1 = 0 (y)
+    write_opcode(ram, 0x208, 0xD010)  # draw 16x16 at (V0, V1)
+    write_opcode(ram, 0x20A, 0xD010)  # draw again (collision)
+    write_opcode(ram, 0x20C, 0x6201)  # marker
+
+    # Sprite: 16 rows, 2 bytes per row. Set leftmost and rightmost pixels.
+    sprite_base = 0x300
+    for row in range(16):
+        ram[sprite_base + (row * 2) + 0].value = 0x80
+        ram[sprite_base + (row * 2) + 1].value = 0x01
+
+    await reset_and_start(dut)
+    await tick(dut, 1)  # let reset clear complete
+
+    # Wait until the first draw opcode is "live" and stalling on vblank.
+    await run_until_pc(dut, 0x208)
+    await tick(dut, 50)
+    assert int(dut.u_cpu.PC.value) == 0x208
+    assert int(dut.u_cpu.disp_hires.value) == 1
+
+    # First draw: pixels set, VF = 0.
+    await pulse_vblank(dut)
+    await run_until_pc(dut, 0x20A, max_ticks=4000)
+    assert int(dut.u_cpu.V[15].value) == 0
+
+    for y in range(16):
+        assert read_pixel_hires(dut, 0, y) == 1
+        assert read_pixel_hires(dut, 15, y) == 1
+    assert read_pixel_hires(dut, 1, 0) == 0
+
+    # Second draw: XOR back off, VF = 1.
+    await tick(dut, 50)
+    assert int(dut.u_cpu.PC.value) == 0x20A
+    await pulse_vblank(dut)
+    await run_until_pc(dut, 0x20C, max_ticks=4000)
+    assert int(dut.u_cpu.V[15].value) == 1
+    assert read_pixel_hires(dut, 0, 0) == 0
+    assert read_pixel_hires(dut, 15, 0) == 0
+
+    await run_until_pc(dut, 0x20E)
     assert int(dut.u_cpu.V[2].value) == 1
 
 
