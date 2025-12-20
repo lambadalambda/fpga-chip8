@@ -103,12 +103,15 @@ module picorv32_soc #(
 
   integer i;
   initial begin
+`ifdef VERILATOR
+    // Deterministic startup values in simulation.
     for (i = 0; i < MEM_WORDS; i = i + 1) begin
       memory[i] = 32'h0000_0000;
     end
     for (i = 0; i < UI_CELLS; i = i + 1) begin
       ui_cells[i] = UI_BLANK;
     end
+`endif
 
     // Firmware image (generated from firmware/build/chip8_menu.bin).
     // This file is created by `tools/gen_picorv32_fw_init.py` and ignored by git.
@@ -117,7 +120,9 @@ module picorv32_soc #(
 
   // Video-side tilemap read port: one-cycle latency so this can infer RAM.
   always @(posedge clk) begin
-    if (ui_read_addr < UI_CELLS[11:0]) begin
+    if (!resetn) begin
+      ui_read_data <= UI_BLANK;
+    end else if (ui_read_addr < UI_CELLS[11:0]) begin
       ui_read_data <= ui_cells[ui_read_addr];
     end else begin
       ui_read_data <= UI_BLANK;
@@ -136,7 +141,9 @@ module picorv32_soc #(
       mem_ready <= 1'b0;
       mem_rdata <= 32'h0000_0000;
       mmio_reg <= 32'h0000_0000;
-      ui_clear_active <= 1'b0;
+      // Start by clearing the UI tilemap after reset so the display comes up
+      // blank quickly, even before firmware draws anything.
+      ui_clear_active <= 1'b1;
       ui_clear_idx <= 12'd0;
     end else begin
       mem_ready <= 1'b0;
