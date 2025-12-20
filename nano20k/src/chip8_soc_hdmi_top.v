@@ -582,6 +582,10 @@ module chip8_soc_hdmi_top (
   wire [11:0] ui_addr = ui_row_x64 + ui_row_x16 + ui_col_ext;
 
   assign soc_ui_read_addr = tp_de_in ? ui_addr : 12'd0;
+  // Show the UI when:
+  // - the CHIP-8 core isn't running yet (boot/menu state), or
+  // - firmware explicitly enables it (bit5), so it can be recalled during gameplay.
+  wire ui_enable = (~soc_run) | soc_mmio_reg[5];
 
   // Per-pixel font coordinates within the 16x16 tile (8x8 font scaled 2x).
   reg [2:0] ui_font_x_d1;
@@ -591,6 +595,7 @@ module chip8_soc_hdmi_top (
   reg vid_de_d1;
   reg vid_hs_d1;
   reg vid_vs_d1;
+  reg ui_enable_d1;
   reg border_on_d1;
   reg chip_border_on_d1;
   reg dbg_any_d1;
@@ -606,6 +611,7 @@ module chip8_soc_hdmi_top (
       vid_de_d1 <= 1'b0;
       vid_hs_d1 <= 1'b0;
       vid_vs_d1 <= 1'b0;
+      ui_enable_d1 <= 1'b0;
       border_on_d1 <= 1'b0;
       chip_border_on_d1 <= 1'b0;
       dbg_any_d1 <= 1'b0;
@@ -619,6 +625,7 @@ module chip8_soc_hdmi_top (
       vid_de_d1 <= tp_de_in;
       vid_hs_d1 <= tp_hs_in;
       vid_vs_d1 <= tp_vs_in;
+      ui_enable_d1 <= ui_enable;
       border_on_d1 <= border_on;
       chip_border_on_d1 <= chip_border_on;
       dbg_any_d1 <= dbg_any;
@@ -658,27 +665,24 @@ module chip8_soc_hdmi_top (
   endfunction
 
   wire ui_glyph_bit = font_bit_from_row(ui_font_bits, ui_font_x_d1);
-  wire ui_pixel_active = vid_de_d1 && (ui_invert ? 1'b1 : ui_glyph_bit);
-  wire ui_pixel_white = vid_de_d1 && (ui_invert ? ~ui_glyph_bit : ui_glyph_bit);
+  wire ui_pixel_active = ui_enable_d1 && vid_de_d1 && (ui_invert ? 1'b1 : ui_glyph_bit);
 
-  // Priority: screen border > chip border > debug squares > UI text > chip pixels.
+  // UI colors:
+  // - Normal text: light blue (stands out against CHIP-8 white pixels).
+  // - Inverted cells (cursor): dark blue background + white text.
+  wire [7:0] ui_r = ui_invert ? (ui_glyph_bit ? 8'hFF : 8'h10) : 8'h80;
+  wire [7:0] ui_g = ui_invert ? (ui_glyph_bit ? 8'hFF : 8'h20) : 8'hD0;
+  wire [7:0] ui_b = ui_invert ? (ui_glyph_bit ? 8'hFF : 8'h60) : 8'hFF;
+
+  // Priority: UI overlay > CHIP-8 pixels.
   wire [7:0] vid_r =
-      border_on_d1      ? 8'h00 :
-      chip_border_on_d1 ? 8'hFF :
-      dbg_any_d1        ? dbg_r_d1 :
-      ui_pixel_active   ? (ui_pixel_white ? 8'hFF : 8'h00) :
+      ui_pixel_active   ? ui_r :
       chip_on_d1        ? 8'hFF : 8'h00;
   wire [7:0] vid_g =
-      border_on_d1      ? 8'hFF :
-      chip_border_on_d1 ? 8'h00 :
-      dbg_any_d1        ? dbg_g_d1 :
-      ui_pixel_active   ? (ui_pixel_white ? 8'hFF : 8'h00) :
+      ui_pixel_active   ? ui_g :
       chip_on_d1        ? 8'hFF : 8'h00;
   wire [7:0] vid_b =
-      border_on_d1      ? 8'h00 :
-      chip_border_on_d1 ? 8'h00 :
-      dbg_any_d1        ? dbg_b_d1 :
-      ui_pixel_active   ? (ui_pixel_white ? 8'hFF : 8'h00) :
+      ui_pixel_active   ? ui_b :
       chip_on_d1        ? 8'hFF : 8'h00;
   wire vid_de = vid_de_d1;
   wire vid_hs = vid_hs_d1;

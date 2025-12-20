@@ -256,41 +256,51 @@ static void fill_pixels(Vtop* top, std::vector<uint32_t>* pixels) {
   static constexpr int kTileW = 16;
   static constexpr int kTileH = 16;
 
-  for (int row = 0; row < kUiRows; ++row) {
-    for (int col = 0; col < kUiCols; ++col) {
-      uint16_t cell =
-          r->chip8_top__DOT__u_soc__DOT__u_ui_ram__DOT__ui_cells[row * kUiCols + col];
-      uint8_t ch = static_cast<uint8_t>(cell & 0xFF);
-      uint8_t attr = static_cast<uint8_t>((cell >> 8) & 0xFF);
-      bool invert = (attr & 0x01) != 0;
+  static constexpr uint32_t kUiFgColor = 0xFF80D0FF;   // ARGB light blue (matches FPGA)
+  static constexpr uint32_t kUiHlBg = 0xFF102060;      // ARGB dark blue background
+  static constexpr uint32_t kUiHlFg = 0xFFFFFFFF;      // ARGB white text
 
-      if (!invert && (ch == 0x00 || ch == 0x20)) {
-        continue;  // blank cell
-      }
+  const uint32_t mmio = r->chip8_top__DOT__u_soc__DOT__mmio_reg;
+  const bool soc_run = ((mmio >> 2) & 1U) != 0;
+  const bool ui_enable = !soc_run || (((mmio >> 5) & 1U) != 0);
 
-      const int x0 = col * kTileW;
-      const int y0 = row * kTileH;
+  if (ui_enable) {
+    for (int row = 0; row < kUiRows; ++row) {
+      for (int col = 0; col < kUiCols; ++col) {
+        uint16_t cell =
+            r->chip8_top__DOT__u_soc__DOT__u_ui_ram__DOT__ui_cells[row * kUiCols + col];
+        uint8_t ch = static_cast<uint8_t>(cell & 0xFF);
+        uint8_t attr = static_cast<uint8_t>((cell >> 8) & 0xFF);
+        bool invert = (attr & 0x01) != 0;
 
-      if (invert) {
-        // Fill background white, then draw glyph in black.
-        for (int py = 0; py < kTileH; ++py) {
-          uint32_t* out = pixels->data() + (y0 + py) * kScreenW + x0;
-          for (int px = 0; px < kTileW; ++px) out[px] = kOnColor;
+        if (!invert && (ch == 0x00 || ch == 0x20)) {
+          continue;  // blank cell
         }
-      }
 
-      for (int fy = 0; fy < 8; ++fy) {
-        uint8_t bits = ui_font_row(ch, static_cast<uint8_t>(fy));
-        for (int fx = 0; fx < 8; ++fx) {
-          bool bit = (bits >> (7 - fx)) & 1;
-          if (!bit) continue;
-          const int px0 = x0 + fx * 2;
-          const int py0 = y0 + fy * 2;
-          uint32_t color = invert ? kOffColor : kOnColor;
-          base[(py0 + 0) * kScreenW + (px0 + 0)] = color;
-          base[(py0 + 0) * kScreenW + (px0 + 1)] = color;
-          base[(py0 + 1) * kScreenW + (px0 + 0)] = color;
-          base[(py0 + 1) * kScreenW + (px0 + 1)] = color;
+        const int x0 = col * kTileW;
+        const int y0 = row * kTileH;
+
+        if (invert) {
+          // Fill background dark, then draw glyph in white.
+          for (int py = 0; py < kTileH; ++py) {
+            uint32_t* out = base + (y0 + py) * kScreenW + x0;
+            for (int px = 0; px < kTileW; ++px) out[px] = kUiHlBg;
+          }
+        }
+
+        for (int fy = 0; fy < 8; ++fy) {
+          uint8_t bits = ui_font_row(ch, static_cast<uint8_t>(fy));
+          for (int fx = 0; fx < 8; ++fx) {
+            bool bit = (bits >> (7 - fx)) & 1;
+            if (!bit) continue;
+            const int px0 = x0 + fx * 2;
+            const int py0 = y0 + fy * 2;
+            uint32_t color = invert ? kUiHlFg : kUiFgColor;
+            base[(py0 + 0) * kScreenW + (px0 + 0)] = color;
+            base[(py0 + 0) * kScreenW + (px0 + 1)] = color;
+            base[(py0 + 1) * kScreenW + (px0 + 0)] = color;
+            base[(py0 + 1) * kScreenW + (px0 + 1)] = color;
+          }
         }
       }
     }

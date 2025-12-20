@@ -493,22 +493,12 @@ module chip8_hdmi_top (
       (dbg_fill_rom0 || dbg_fill_rom1 || dbg_fill_romE || dbg_fill_romF) ? 8'h00 :
       dbg_outline ? 8'h40 : 8'h00;
 
-  // Priority: screen border > chip border > debug squares > chip pixels.
-  wire [7:0] vid_r =
-      border_on     ? 8'h00 :
-      chip_border_on ? 8'hFF :
-      dbg_any ? dbg_r :
-      chip_on        ? 8'hFF : 8'h00;
-  wire [7:0] vid_g =
-      border_on     ? 8'hFF :
-      chip_border_on ? 8'h00 :
-      dbg_any ? dbg_g :
-      chip_on        ? 8'hFF : 8'h00;
-  wire [7:0] vid_b =
-      border_on     ? 8'h00 :
-      chip_border_on ? 8'h00 :
-      dbg_any ? dbg_b :
-      chip_on        ? 8'hFF : 8'h00;
+  // Output only the CHIP-8 pixels (the old bring-up debug borders/squares
+  // were useful, but they clobber both the CHIP-8 framebuffer and the SoC UI
+  // overlay when enabled).
+  wire [7:0] vid_r = chip_on ? 8'hFF : 8'h00;
+  wire [7:0] vid_g = chip_on ? 8'hFF : 8'h00;
+  wire [7:0] vid_b = chip_on ? 8'hFF : 8'h00;
   wire vid_de = tp_de_in;
   wire vid_hs = tp_hs_in;
   wire vid_vs = tp_vs_in;
