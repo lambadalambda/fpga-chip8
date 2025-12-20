@@ -76,6 +76,29 @@ async def test_fontset_loaded(dut):
     for i, b in enumerate(font):
         assert int(ram[font_base + i].value) == b
 
+
+@cocotb.test()
+async def test_big_fontset_loaded(dut):
+    ram = dut.u_mem.ram
+
+    # Super-CHIP big fontset (8x10 sprites for digits 0..F), located at 0x0A0.
+    # In this project we generate it by scaling the classic 4x5 font by 2x.
+    font_base = 0x0A0
+
+    # Digit '0' scaled: 0xF0,0x90,0x90,0x90,0xF0 -> rows {0xFF,0xC3,...,0xFF} doubled vertically.
+    expected_0 = [
+        0xFF, 0xFF,
+        0xC3, 0xC3,
+        0xC3, 0xC3,
+        0xC3, 0xC3,
+        0xFF, 0xFF,
+    ]
+
+    await reset_and_start(dut)
+
+    for i, b in enumerate(expected_0):
+        assert int(ram[font_base + i].value) == b
+
 @cocotb.test()
 async def test_fx29_ld_f_sets_i_to_font_sprite(dut):
     ram = dut.u_mem.ram
@@ -89,6 +112,27 @@ async def test_fx29_ld_f_sets_i_to_font_sprite(dut):
 
     await run_until_pc(dut, 0x202)
     assert int(dut.u_cpu.I.value) == 0x050 + (5 * 0x0A)
+
+    await run_until_pc(dut, 0x204)
+    assert int(dut.u_cpu.V[2].value) == 0x01
+
+
+@cocotb.test()
+async def test_fx30_ld_hf_sets_i_to_big_font_sprite(dut):
+    ram = dut.u_mem.ram
+
+    # Fx30: I = big_font_base + 10*(Vx & 0x0F)
+    write_opcode(ram, 0x200, 0xF130)  # LD HF, V1
+    write_opcode(ram, 0x202, 0x6201)  # V2 = 1 (marker)
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[1].value = 0x0A
+
+    await run_until_pc(dut, 0x202)
+    assert int(dut.u_cpu.I.value) == 0x0A0 + (10 * 0x0A)
+
+    # Spot-check the first byte of the big 'A' sprite: should be 0xFF (scaled from 0xF0).
+    assert int(ram[int(dut.u_cpu.I.value)].value) == 0xFF
 
     await run_until_pc(dut, 0x204)
     assert int(dut.u_cpu.V[2].value) == 0x01

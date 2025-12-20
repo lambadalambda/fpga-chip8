@@ -131,6 +131,7 @@ module cpu (
 
   // CHIP-8 font sprites (digits 0..F) live in RAM at 0x050 (see src/memory.v).
   localparam [11:0] FONT_BASE = 12'h050;
+  localparam [11:0] BIG_FONT_BASE = 12'h0A0;  // Super-CHIP big font (8x10)
 
   reg [3:0] state;
   reg [3:0] state_next;
@@ -662,6 +663,12 @@ module cpu (
               // Each glyph is 5 bytes, so:
               //   I = FONT_BASE + 5*(Vx & 0x0F)
               I_next = FONT_BASE + {8'd0, V[x][3:0]} + ({8'd0, V[x][3:0]} << 2);
+            end else if (kk == 8'h30) begin
+              // Fx30: LD HF, Vx (Super-CHIP)
+              //
+              // Set I to the address of the 8x10 font sprite for the lowest
+              // nibble of Vx. Each glyph is 10 bytes.
+              I_next = BIG_FONT_BASE + ({8'd0, V[x][3:0]} << 3) + ({8'd0, V[x][3:0]} << 1);
             end else if (kk == 8'h1E) begin
               // Fx1E: ADD I, Vx
               I_next = I + {4'd0, V[x]};

@@ -21,8 +21,24 @@ module chip8_memory (
   // We place the fontset at 0x050, which is a common convention (programs start
   // at 0x200, leaving the lower addresses for interpreter data).
   localparam [11:0] FONT_BASE = 12'h050;
+  // Super-CHIP's "big" font sprites (8x10 for digits 0..F).
+  // Conventionally placed at 0x0A0.
+  localparam [11:0] BIG_FONT_BASE = 12'h0A0;
+
+  function [7:0] expand_4_to_8;
+    input [3:0] nib;
+    begin
+      // Expand 4 bits into 8 bits by duplicating each pixel horizontally.
+      // nib[3] becomes the left-most two pixels, nib[0] the right-most two.
+      expand_4_to_8 = {{2{nib[3]}}, {2{nib[2]}}, {2{nib[1]}}, {2{nib[0]}}};
+    end
+  endfunction
 
   integer i;
+  integer d;
+  integer r;
+  reg [7:0] small_row;
+  reg [7:0] wide_row;
   initial begin
     // Start from a known value (avoids X-propagation in simulation).
     // Keep loops <= 2000 iterations (some synth tools have iteration limits).
@@ -126,6 +142,17 @@ module chip8_memory (
     ram[FONT_BASE + 12'd77] = 8'hF0;
     ram[FONT_BASE + 12'd78] = 8'h80;
     ram[FONT_BASE + 12'd79] = 8'h80;
+
+    // Build the 8x10 Super-CHIP fontset by scaling the classic 4x5 font 2x.
+    // Each 4-pixel-wide row becomes 8 pixels wide, and each row is duplicated.
+    for (d = 0; d < 16; d = d + 1) begin
+      for (r = 0; r < 5; r = r + 1) begin
+        small_row = ram[{20'd0, FONT_BASE} + (d * 5) + r];
+        wide_row = expand_4_to_8(small_row[7:4]);
+        ram[{20'd0, BIG_FONT_BASE} + (d * 10) + (r * 2) + 0] = wide_row;
+        ram[{20'd0, BIG_FONT_BASE} + (d * 10) + (r * 2) + 1] = wide_row;
+      end
+    end
   end
 
   always @(posedge clk) begin
