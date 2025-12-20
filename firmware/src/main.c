@@ -1,6 +1,7 @@
 #include <stdint.h>
 
 #include "sd_card.h"
+#include "ff.h"
 
 static inline void mmio_write(uint32_t addr, uint32_t value) {
   *(volatile uint32_t*)addr = value;
@@ -17,6 +18,7 @@ static const uint32_t kButtons = 0x60000008u;     // read: button events (auto-c
 static const uint32_t kUiTileBase = 0x61000000u;  // tile RAM: 0x6100_0000 + idx*4
 
 static uint32_t g_mmio_ctrl;
+static FATFS g_fs;
 
 static const uint32_t kUiCols = 80u;
 
@@ -87,7 +89,13 @@ static void draw_sd_row(uint32_t row, uint8_t sd_ok) {
   ui_write_str(6, row, sd_ok ? "OK" : "FAIL", 0);
 }
 
-static void draw_menu(uint32_t cursor, uint32_t selected_rom, uint8_t aspect_4_3, uint8_t sd_ok) {
+static void draw_fat_row(uint32_t row, uint8_t fat_ok) {
+  ui_fill_row(row, 0);
+  ui_write_str(2, row, "FAT:", 0);
+  ui_write_str(7, row, fat_ok ? "MOUNTED" : "NOT MOUNTED", 0);
+}
+
+static void draw_menu(uint32_t cursor, uint32_t selected_rom, uint8_t aspect_4_3, uint8_t sd_ok, uint8_t fat_ok) {
   static const char* kRom0 = "HEART_MONITOR.CH8";
   static const char* kRom1 = "1-CHIP8-LOGO.CH8";
   static const char* kRom2 = "5-QUIRKS.CH8";
@@ -102,6 +110,7 @@ static void draw_menu(uint32_t cursor, uint32_t selected_rom, uint8_t aspect_4_3
   draw_aspect_row(10, cursor == 3, aspect_4_3);
   draw_reset_row(11, cursor == 4);
   draw_sd_row(13, sd_ok);
+  draw_fat_row(14, fat_ok);
 
   ui_fill_row(42, 0);
   ui_write_str(2, 42, "S1: SELECT   S2: NEXT", 0);
@@ -133,6 +142,7 @@ int main(void) {
   uint32_t selected_rom = 0;
   uint8_t aspect_4_3 = 0;
   uint8_t sd_ok = 0;
+  uint8_t fat_ok = 0;
 
   // Keep CHIP-8 held in reset until we've loaded a ROM (future: from SD).
   chip8_set_control_bits(aspect_4_3, selected_rom, /*run=*/0);
@@ -140,13 +150,17 @@ int main(void) {
   ui_write_str(2, 13, "SD: INIT...", 0);
   sd_ok = (uint8_t)sd_card_init();
 
-  draw_menu(cursor, selected_rom, aspect_4_3, sd_ok);
+  if (sd_ok) {
+    fat_ok = (f_mount(&g_fs, "0:", 1) == FR_OK);
+  }
+
+  draw_menu(cursor, selected_rom, aspect_4_3, sd_ok, fat_ok);
 
   while (1) {
     uint32_t events = read_button_events();
     if (events & 0x2u) {  // S2: NEXT
       cursor = (cursor + 1u) % 5u;
-      draw_menu(cursor, selected_rom, aspect_4_3, sd_ok);
+      draw_menu(cursor, selected_rom, aspect_4_3, sd_ok, fat_ok);
       delay_cycles(200000);
     }
 
@@ -161,7 +175,7 @@ int main(void) {
 
       chip8_set_control_bits(aspect_4_3, selected_rom, /*run=*/0);
 
-      draw_menu(cursor, selected_rom, aspect_4_3, sd_ok);
+      draw_menu(cursor, selected_rom, aspect_4_3, sd_ok, fat_ok);
       delay_cycles(200000);
     }
 

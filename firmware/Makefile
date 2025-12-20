@@ -10,9 +10,17 @@ ELF       := $(BUILD_DIR)/$(TARGET).elf
 BIN       := $(BUILD_DIR)/$(TARGET).bin
 MAP       := $(BUILD_DIR)/$(TARGET).map
 
-SRCS := src/start.S src/main.c src/sd_card.c
-OBJS := $(patsubst src/%.S,$(BUILD_DIR)/%.o,$(filter %.S,$(SRCS))) \
-        $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(filter %.c,$(SRCS)))
+FATFS_DIR := ../third_party/fatfs/source
+
+SRCS := \
+  src/start.S \
+  src/main.c \
+  src/sd_card.c \
+  src/fatfs_diskio.c \
+  src/string.c \
+  $(FATFS_DIR)/ff.c
+
+OBJS := $(foreach s,$(SRCS),$(BUILD_DIR)/$(basename $(notdir $(s))).o)
 
 CFLAGS := \
   -march=rv32im -mabi=ilp32 \
@@ -20,7 +28,7 @@ CFLAGS := \
   -ffreestanding -fno-builtin \
   -ffunction-sections -fdata-sections \
   -Wall -Wextra \
-  -I.
+  -I. -I$(FATFS_DIR)
 
 LDFLAGS := \
   -T link.ld \
@@ -42,6 +50,9 @@ $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
 $(BUILD_DIR)/%.o: src/%.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/%.o: $(FATFS_DIR)/%.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/%.o: src/%.S | $(BUILD_DIR)
@@ -70,4 +81,4 @@ docker-image:
 	fi
 
 docker: docker-image
-	docker run --rm -v "$(CURDIR):/work" -w /work $(DOCKER_IMAGE) make
+	docker run --rm -v "$(CURDIR)/..:/repo" -w /repo/firmware $(DOCKER_IMAGE) make
