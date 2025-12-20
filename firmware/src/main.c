@@ -2,6 +2,7 @@
 
 #include "sd_card.h"
 #include "ff.h"
+#include "string.h"
 
 static inline void mmio_write(uint32_t addr, uint32_t value) {
   *(volatile uint32_t*)addr = value;
@@ -23,6 +24,21 @@ static uint32_t g_mmio_ctrl;
 static FATFS g_fs;
 
 static const uint32_t kUiCols = 80u;
+
+static const uint32_t kRomStartRow = 6u;
+static const uint32_t kRomVisibleRows = 12u;
+static const uint32_t kAspectRow = kRomStartRow + kRomVisibleRows + 1u;
+static const uint32_t kResetRow = kAspectRow + 1u;
+static const uint32_t kSdRow = kResetRow + 2u;
+static const uint32_t kFatRow = kSdRow + 1u;
+static const uint32_t kStatusRow = kFatRow + 2u;
+
+enum { kMaxRoms = 64, kMaxRomName = 48 };
+
+static char g_rom_names[kMaxRoms][kMaxRomName];
+static uint32_t g_rom_count;
+static uint32_t g_rom_scroll;
+static const char* g_rom_dir;
 
 static inline void ui_clear(void) {
   mmio_write(kUiClear, 1u);
@@ -102,22 +118,116 @@ static void draw_status_row(uint32_t row, const char* msg) {
   ui_write_str(2, row, msg, 0);
 }
 
-static void draw_menu(uint32_t cursor, uint32_t selected_rom, uint8_t aspect_4_3, uint8_t sd_ok, uint8_t fat_ok) {
-  static const char* kRom0 = "HEART_MONITOR.CH8";
-  static const char* kRom1 = "1-CHIP8-LOGO.CH8";
-  static const char* kRom2 = "5-QUIRKS.CH8";
+static uint8_t ascii_lower(uint8_t c) {
+  if (c >= (uint8_t)'A' && c <= (uint8_t)'Z') return (uint8_t)(c + 32u);
+  return c;
+}
 
+static uint8_t is_ch8_file(const char* name) {
+  uint32_t len = (uint32_t)strlen(name);
+  if (len < 4u) return 0;
+  uint8_t c0 = ascii_lower((uint8_t)name[len - 4u]);
+  uint8_t c1 = ascii_lower((uint8_t)name[len - 3u]);
+  uint8_t c2 = ascii_lower((uint8_t)name[len - 2u]);
+  uint8_t c3 = ascii_lower((uint8_t)name[len - 1u]);
+  return (c0 == (uint8_t)'.') && (c1 == (uint8_t)'c') && (c2 == (uint8_t)'h') && (c3 == (uint8_t)'8');
+}
+
+static void copy_trunc(char* dst, uint32_t dst_size, const char* src) {
+  if (dst_size == 0u) return;
+  uint32_t i = 0;
+  while (src[i] != '\0' && (i + 1u) < dst_size) {
+    dst[i] = src[i];
+    ++i;
+  }
+  dst[i] = '\0';
+}
+
+static uint8_t scan_roms(void) {
+  static const char* kDirs[] = {"0:/roms", "0:/ROMS", "0:/"};
+
+  g_rom_count = 0;
+  g_rom_scroll = 0;
+  g_rom_dir = 0;
+  for (uint32_t i = 0; i < kMaxRoms; ++i) {
+    g_rom_names[i][0] = '\0';
+  }
+
+  DIR dir;
+  FILINFO info;
+
+  for (uint32_t d = 0; d < (sizeof kDirs / sizeof kDirs[0]); ++d) {
+    FRESULT fr = f_opendir(&dir, kDirs[d]);
+    if (fr != FR_OK) continue;
+
+    g_rom_dir = kDirs[d];
+    while (g_rom_count < kMaxRoms) {
+      fr = f_readdir(&dir, &info);
+      if (fr != FR_OK) break;
+      if (info.fname[0] == '\0') break;  // end
+      if (info.fattrib & AM_DIR) continue;
+      if (!is_ch8_file(info.fname)) continue;
+
+      copy_trunc(g_rom_names[g_rom_count], kMaxRomName, info.fname);
+      ++g_rom_count;
+    }
+
+    (void)f_closedir(&dir);
+    return 1;
+  }
+
+  return 0;
+}
+
+static uint32_t menu_items(uint32_t rom_count) {
+  return (rom_count > 0u) ? (rom_count + 2u) : 2u;  // {roms...} + aspect + reset
+}
+
+static uint32_t aspect_index(uint32_t rom_count) {
+  return (rom_count > 0u) ? rom_count : 0u;
+}
+
+static uint32_t reset_index(uint32_t rom_count) {
+  return (rom_count > 0u) ? (rom_count + 1u) : 1u;
+}
+
+static void update_rom_scroll(uint32_t cursor) {
+  if (g_rom_count == 0u) return;
+  if (cursor >= g_rom_count) return;
+
+  if (cursor < g_rom_scroll) {
+    g_rom_scroll = cursor;
+  } else if (cursor >= (g_rom_scroll + kRomVisibleRows)) {
+    g_rom_scroll = cursor - (kRomVisibleRows - 1u);
+  }
+}
+
+static void draw_menu(uint32_t cursor, uint32_t selected_rom, uint8_t aspect_4_3, uint8_t sd_ok, uint8_t fat_ok) {
   ui_write_str(2, 2, "FPGA CHIP-8", 0);
   ui_write_str(2, 4, "ROM SELECT", 0);
 
-  draw_rom_row(6, kRom0, cursor == 0, selected_rom == 0);
-  draw_rom_row(7, kRom1, cursor == 1, selected_rom == 1);
-  draw_rom_row(8, kRom2, cursor == 2, selected_rom == 2);
+  if (fat_ok && g_rom_count == 0u) {
+    for (uint32_t i = 0; i < kRomVisibleRows; ++i) ui_fill_row(kRomStartRow + i, 0);
+    ui_write_str(4, kRomStartRow, "(no .ch8 files found)", 0);
+  } else {
+    for (uint32_t i = 0; i < kRomVisibleRows; ++i) {
+      uint32_t idx = g_rom_scroll + i;
+      uint32_t row = kRomStartRow + i;
+      if (idx < g_rom_count) {
+        draw_rom_row(row, g_rom_names[idx], cursor == idx, selected_rom == idx);
+      } else {
+        ui_fill_row(row, 0);
+      }
+    }
+  }
 
-  draw_aspect_row(10, cursor == 3, aspect_4_3);
-  draw_reset_row(11, cursor == 4);
-  draw_sd_row(13, sd_ok);
-  draw_fat_row(14, fat_ok);
+  uint32_t a_idx = aspect_index(g_rom_count);
+  uint32_t r_idx = reset_index(g_rom_count);
+
+  draw_aspect_row(kAspectRow, cursor == a_idx, aspect_4_3);
+  draw_reset_row(kResetRow, cursor == r_idx);
+  draw_sd_row(kSdRow, sd_ok);
+  draw_fat_row(kFatRow, fat_ok);
 
   ui_fill_row(42, 0);
   ui_write_str(2, 42, "S1: SELECT   S2: NEXT", 0);
@@ -179,6 +289,25 @@ static uint8_t chip8_load_rom(const char* path, uint32_t* out_size) {
   return 1;
 }
 
+static void build_rom_path(char* out, uint32_t out_size, const char* dir, const char* name) {
+  if (out_size == 0u) return;
+  uint32_t n = 0;
+
+  for (uint32_t i = 0; dir[i] != '\0' && (n + 1u) < out_size; ++i) {
+    out[n++] = dir[i];
+  }
+
+  if (n > 0u && out[n - 1u] != '/' && (n + 1u) < out_size) {
+    out[n++] = '/';
+  }
+
+  for (uint32_t i = 0; name[i] != '\0' && (n + 1u) < out_size; ++i) {
+    out[n++] = name[i];
+  }
+
+  out[n] = '\0';
+}
+
 int main(void) {
   // Draw a simple text UI (full-screen tilemap rendered by the FPGA).
   ui_clear();
@@ -193,42 +322,48 @@ int main(void) {
   // Keep CHIP-8 held in reset until we've loaded a ROM (future: from SD).
   chip8_set_control_bits(aspect_4_3, selected_rom, chip8_run);
 
-  ui_write_str(2, 13, "SD: INIT...", 0);
+  draw_status_row(kStatusRow, "SD: INIT...");
   sd_ok = (uint8_t)sd_card_init();
 
   if (sd_ok) {
     fat_ok = (f_mount(&g_fs, "0:", 1) == FR_OK);
+    if (fat_ok) {
+      draw_status_row(kStatusRow, "SCANNING ROMS...");
+      (void)scan_roms();
+    }
   }
 
   draw_menu(cursor, selected_rom, aspect_4_3, sd_ok, fat_ok);
+  ui_fill_row(kStatusRow, 0);
 
   while (1) {
     uint32_t events = read_button_events();
     if (events & 0x2u) {  // S2: NEXT
-      cursor = (cursor + 1u) % 5u;
+      cursor = (cursor + 1u) % menu_items(g_rom_count);
+      update_rom_scroll(cursor);
       draw_menu(cursor, selected_rom, aspect_4_3, sd_ok, fat_ok);
       delay_cycles(200000);
     }
 
     if (events & 0x1u) {  // S1: SELECT
-      if (cursor <= 2u) {
+      uint32_t a_idx = aspect_index(g_rom_count);
+      uint32_t r_idx = reset_index(g_rom_count);
+
+      if (g_rom_count > 0u && cursor < g_rom_count) {
         selected_rom = cursor;
         chip8_run = 0;
         chip8_set_control_bits(aspect_4_3, selected_rom, chip8_run);
 
         if (!fat_ok) {
-          draw_status_row(16, "ERROR: FAT NOT MOUNTED");
+          draw_status_row(kStatusRow, "ERROR: FAT NOT MOUNTED");
         } else {
-          static const char* kPaths[3] = {
-              "0:/roms/heart_monitor.ch8",
-              "0:/roms/1-chip8-logo.ch8",
-              "0:/roms/5-quirks.ch8",
-          };
+          char path[80];
+          build_rom_path(path, sizeof path, g_rom_dir ? g_rom_dir : "0:/roms", g_rom_names[selected_rom]);
 
-          draw_status_row(16, "LOADING ROM...");
+          draw_status_row(kStatusRow, "LOADING ROM...");
           uint32_t loaded = 0;
-          uint8_t ok = chip8_load_rom(kPaths[selected_rom], &loaded);
-          draw_status_row(16, ok ? "ROM LOADED" : "ERROR: LOAD FAILED");
+          uint8_t ok = chip8_load_rom(path, &loaded);
+          draw_status_row(kStatusRow, ok ? "ROM LOADED" : "ERROR: LOAD FAILED");
 
           if (ok) {
             // Start the CHIP-8 core. The FPGA also asserts a short reset when
@@ -236,9 +371,9 @@ int main(void) {
             chip8_run = 1;
           }
         }
-      } else if (cursor == 3u) {
+      } else if (cursor == a_idx) {
         aspect_4_3 ^= 1u;
-      } else {
+      } else if (cursor == r_idx) {
         chip8_pulse_reset();
       }
 
