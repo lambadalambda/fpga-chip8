@@ -1021,3 +1021,23 @@ async def test_8xye_shl_vx_vy_msb_0(dut):
     assert int(dut.u_cpu.V[1].value) == 0xFE
     assert int(dut.u_cpu.V[2].value) == 0x7F
     assert int(dut.u_cpu.V[15].value) == 0
+
+
+@cocotb.test()
+async def test_00fd_exit_halts_execution(dut):
+    ram = dut.u_mem.ram
+
+    # 00FD: EXIT (SCHIP) - stop execution.
+    write_opcode(ram, 0x200, 0x00FD)
+    write_opcode(ram, 0x202, 0x6101)  # V1 = 1 (should not execute)
+
+    await reset_and_start(dut)
+
+    # Give the CPU time to fetch/execute 00FD.
+    await run_until_pc(dut, 0x202)
+
+    pc_after_exit = int(dut.u_cpu.PC.value)
+    await tick(dut, 50)
+
+    assert int(dut.u_cpu.PC.value) == pc_after_exit
+    assert int(dut.u_cpu.V[1].value) == 0

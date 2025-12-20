@@ -123,6 +123,7 @@ module cpu (
 
   // Key wait opcode.
   localparam ST_WAIT_KEY       = 4'd14; // Fx0A
+  localparam ST_HALT           = 4'd15; // 00FD (SCHIP): exit interpreter
 
   // CHIP-8 font sprites (digits 0..F) live in RAM at 0x050 (see src/memory.v).
   localparam [11:0] FONT_BASE = 12'h050;
@@ -271,11 +272,15 @@ module cpu (
 
     // Timers tick at 60Hz. We use the external `vblank` pulse as our 60Hz timebase.
     // (In the SDL sim and on FPGA video output, vblank is asserted once per frame.)
-    if (vblank && DT_next != 8'd0) begin
-      DT_next = DT_next - 8'd1;
-    end
-    if (vblank && ST_next != 8'd0) begin
-      ST_next = ST_next - 8'd1;
+    //
+    // If the CPU is halted (00FD), freeze timers too.
+    if (state != ST_HALT) begin
+      if (vblank && DT_next != 8'd0) begin
+        DT_next = DT_next - 8'd1;
+      end
+      if (vblank && ST_next != 8'd0) begin
+        ST_next = ST_next - 8'd1;
+      end
     end
 
     instr_next = instr;
@@ -368,6 +373,16 @@ module cpu (
                 SP_next = SP - 4'd1;
                 pc_target = stack[SP - 4'd1];
               end
+            end else if (instr == 16'h00FD) begin
+              // 00FD: EXIT (Super-CHIP). Stop execution.
+              //
+              // For now we implement this as a simple CPU halt: after fetching
+              // 00FD, we advance PC once (to PC+2) and then stop executing
+              // further instructions.
+              PC_next = pc_target;
+              mem_addr_next = pc_target;
+              state_next = ST_HALT;
+              advance_pc = 1'b0;
             end
           end
 
@@ -808,6 +823,11 @@ module cpu (
           mem_addr_next = pc_after;
           state_next = ST_FETCH_HI_WAIT;
         end
+      end
+
+      ST_HALT: begin
+        // Do nothing. Hold state and PC.
+        state_next = ST_HALT;
       end
 
       default: begin
