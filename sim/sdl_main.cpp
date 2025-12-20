@@ -219,16 +219,30 @@ static void fill_pixels(Vtop* top, std::vector<uint32_t>* pixels) {
   uint32_t* base = pixels->data();
 
   // Render CHIP-8 framebuffer into the centered 1024x512 region.
-  for (int y = 0; y < kChip8H; ++y) {
-    uint64_t row = r->chip8_top__DOT__u_display__DOT__rows[y];
-    for (int x = 0; x < kChip8W; ++x) {
-      bool on = (row >> (63 - x)) & 1ULL;
+  const bool hires = r->chip8_top__DOT__disp_hires;
+  const int chip_w = hires ? 128 : kChip8W;
+  const int chip_h = hires ? 64 : kChip8H;
+  const int scale = hires ? (kChipScale / 2) : kChipScale;
+
+  for (int y = 0; y < chip_h; ++y) {
+    for (int x = 0; x < chip_w; ++x) {
+      bool on = false;
+      if (!hires) {
+        const uint64_t row = r->chip8_top__DOT__u_display__DOT__rows[y];
+        on = (row >> (63 - x)) & 1ULL;
+      } else {
+        const int bit = 127 - x;
+        const int word = bit >> 5;
+        const int bit_in_word = bit & 31;
+        on = (r->chip8_top__DOT__u_display__DOT__hi_rows[y][word] >> bit_in_word) & 1U;
+      }
+
       if (!on) continue;
-      const int sx = kChipXStart + x * kChipScale;
-      const int sy = kChipYStart + y * kChipScale;
-      for (int dy = 0; dy < kChipScale; ++dy) {
-        uint32_t* out = pixels->data() + (sy + dy) * kScreenW + sx;
-        for (int dx = 0; dx < kChipScale; ++dx) {
+      const int sx = kChipXStart + x * scale;
+      const int sy = kChipYStart + y * scale;
+      for (int dy = 0; dy < scale; ++dy) {
+        uint32_t* out = base + (sy + dy) * kScreenW + sx;
+        for (int dx = 0; dx < scale; ++dx) {
           out[dx] = kOnColor;
         }
       }

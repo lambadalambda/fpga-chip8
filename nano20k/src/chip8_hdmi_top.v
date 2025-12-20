@@ -165,10 +165,11 @@ module chip8_hdmi_top (
   wire [1:0] disp_scroll_dir;
   wire [3:0] disp_scroll_n;
   wire disp_draw_we;
-  wire [5:0] disp_draw_x;
-  wire [4:0] disp_draw_y;
+  wire [6:0] disp_draw_x;
+  wire [5:0] disp_draw_y;
   wire [7:0] disp_draw_byte;
   wire disp_draw_collision;
+  wire disp_hires;
 
   wire key_wait;
   wire [3:0] key_wait_reg;
@@ -191,6 +192,7 @@ module chip8_hdmi_top (
     .disp_draw_y(disp_draw_y),
     .disp_draw_byte(disp_draw_byte),
     .disp_draw_collision(disp_draw_collision),
+    .disp_hires(disp_hires),
     .key_wait(key_wait),
     .key_wait_reg(key_wait_reg)
   );
@@ -206,8 +208,8 @@ module chip8_hdmi_top (
   // ------------------------------------------------------------
   // Display / pixel mapping
   // Two display modes:
-  // - Square pixels: 16x16 scaling (1024x512), centered in 1280x720.
-  // - 4:3 mode: non-square pixels (14x21 scaling = 896x672), centered in 1280x720.
+  // - Square pixels: 16x16 scaling in lores, 8x8 scaling in hires (both use 1024x512).
+  // - 4:3 mode: non-square pixels (lores: 14x21 = 896x672, hires: 6x9 = 768x576).
   localparam [11:0] kSqXStart = 12'd128;
   localparam [11:0] kSqXEnd   = 12'd1152;  // 128 + 1024
   localparam [11:0] kSqYStart = 12'd104;
@@ -220,13 +222,26 @@ module chip8_hdmi_top (
   localparam [7:0]  k43XScale = 8'd14;
   localparam [7:0]  k43YScale = 8'd21;
 
+  localparam [11:0] k43HiXStart = 12'd256;
+  localparam [11:0] k43HiXEnd   = 12'd1024; // 256 + 768
+  localparam [11:0] k43HiYStart = 12'd72;
+  localparam [11:0] k43HiYEnd   = 12'd648;  // 72 + 576
+  localparam [7:0]  k43HiXScale = 8'd6;
+  localparam [7:0]  k43HiYScale = 8'd9;
+
   wire in_chip_sq =
       (active_x >= kSqXStart) && (active_x < kSqXEnd) &&
       (active_y >= kSqYStart) && (active_y < kSqYEnd);
 
-  wire in_chip_43 =
+  wire in_chip_43_lo =
       (active_x >= k43XStart) && (active_x < k43XEnd) &&
       (active_y >= k43YStart) && (active_y < k43YEnd);
+
+  wire in_chip_43_hi =
+      (active_x >= k43HiXStart) && (active_x < k43HiXEnd) &&
+      (active_y >= k43HiYStart) && (active_y < k43HiYEnd);
+
+  wire in_chip_43 = disp_hires ? in_chip_43_hi : in_chip_43_lo;
 
   wire in_chip_region = aspect_4_3 ? in_chip_43 : in_chip_sq;
 
@@ -234,22 +249,31 @@ module chip8_hdmi_top (
   // narrow intermediates and cause wrap/duplication artifacts.
   wire [11:0] chip_x_off_sq = active_x - kSqXStart;  // 0..1023 when in_chip_sq
   wire [11:0] chip_y_off_sq = active_y - kSqYStart;  // 0..511 when in_chip_sq
-  wire [5:0] chip_x_sq = chip_x_off_sq[9:4];
-  wire [4:0] chip_y_sq = chip_y_off_sq[8:4];
+  wire [6:0] chip_x_sq = disp_hires ? chip_x_off_sq[9:3] : {1'b0, chip_x_off_sq[9:4]};
+  wire [5:0] chip_y_sq = disp_hires ? chip_y_off_sq[8:3] : {1'b0, chip_y_off_sq[8:4]};
 
-  wire [11:0] chip_x_off_43 = active_x - k43XStart;  // 0..895 when in_chip_43
-  wire [11:0] chip_y_off_43 = active_y - k43YStart;  // 0..671 when in_chip_43
-  wire [5:0] chip_x_43 = chip_x_off_43 / k43XScale;
-  wire [4:0] chip_y_43 = chip_y_off_43 / k43YScale;
+  wire [11:0] chip_x_off_43_lo = active_x - k43XStart;  // 0..895 when in_chip_43_lo
+  wire [11:0] chip_y_off_43_lo = active_y - k43YStart;  // 0..671 when in_chip_43_lo
+  wire [6:0] chip_x_43_lo = {1'b0, chip_x_off_43_lo / k43XScale};
+  wire [5:0] chip_y_43_lo = {1'b0, chip_y_off_43_lo / k43YScale};
 
-  wire [5:0] chip_x = in_chip_region ? (aspect_4_3 ? chip_x_43 : chip_x_sq) : 6'd0;
-  wire [4:0] chip_y = in_chip_region ? (aspect_4_3 ? chip_y_43 : chip_y_sq) : 5'd0;
+  wire [11:0] chip_x_off_43_hi = active_x - k43HiXStart;  // 0..767 when in_chip_43_hi
+  wire [11:0] chip_y_off_43_hi = active_y - k43HiYStart;  // 0..575 when in_chip_43_hi
+  wire [6:0] chip_x_43_hi = chip_x_off_43_hi / k43HiXScale;
+  wire [5:0] chip_y_43_hi = chip_y_off_43_hi / k43HiYScale;
+
+  wire [6:0] chip_x_43 = disp_hires ? chip_x_43_hi : chip_x_43_lo;
+  wire [5:0] chip_y_43 = disp_hires ? chip_y_43_hi : chip_y_43_lo;
+
+  wire [6:0] chip_x = in_chip_region ? (aspect_4_3 ? chip_x_43 : chip_x_sq) : 7'd0;
+  wire [5:0] chip_y = in_chip_region ? (aspect_4_3 ? chip_y_43 : chip_y_sq) : 6'd0;
 
   wire disp_pixel_on;
 
   chip8_display u_display (
     .clk(pix_clk),
     .clear(disp_clear),
+    .hires(disp_hires),
     .scroll_we(disp_scroll_we),
     .scroll_dir(disp_scroll_dir),
     .scroll_n(disp_scroll_n),

@@ -1160,6 +1160,73 @@ async def test_00fc_scroll_left_4(dut):
     # Pixel should move from x=4 -> x=0 (bit 59 -> bit 63).
     assert int(dut.u_display.rows[0].value) == (1 << 63)
 
+@cocotb.test()
+async def test_00ff_hires_sets_mode_and_clears(dut):
+    if not hasattr(dut.u_display, "hi_rows"):
+        raise OSError("hires display memory not implemented yet")
+    if not hasattr(dut.u_cpu, "disp_hires"):
+        raise OSError("hires mode signal not implemented yet")
+
+    ram = dut.u_mem.ram
+
+    # 00FF: HIRES (SCHIP) - switch to hires mode (128x64) and clear the screen.
+    write_opcode(ram, 0x200, 0x00FF)
+    write_opcode(ram, 0x202, 0x6201)  # marker
+
+    await reset_and_start(dut)
+    await tick(dut, 1)  # let the reset clear pulse complete
+
+    # Seed both framebuffers so we can tell if clear actually happens.
+    dut.u_display.rows[0].value = 1 << 63
+    dut.u_display.hi_rows[0].value = (1 << 127) | (1 << 0)
+
+    await run_until_pc(dut, 0x202)
+    await tick(dut, 1)  # display is synchronous; clear applies next cycle
+
+    assert int(dut.u_cpu.disp_hires.value) == 1
+    assert int(dut.u_display.rows[0].value) == 0
+    assert int(dut.u_display.hi_rows[0].value) == 0
+
+    await run_until_pc(dut, 0x204)
+    assert int(dut.u_cpu.V[2].value) == 1
+
+
+@cocotb.test()
+async def test_00fe_lores_sets_mode_and_clears(dut):
+    if not hasattr(dut.u_display, "hi_rows"):
+        raise OSError("hires display memory not implemented yet")
+    if not hasattr(dut.u_cpu, "disp_hires"):
+        raise OSError("hires mode signal not implemented yet")
+
+    ram = dut.u_mem.ram
+
+    # 00FE: LORES (SCHIP) - switch to lores mode (64x32) and clear the screen.
+    write_opcode(ram, 0x200, 0x00FF)  # enter hires first
+    write_opcode(ram, 0x202, 0x00FE)  # back to lores
+    write_opcode(ram, 0x204, 0x6201)  # marker
+
+    await reset_and_start(dut)
+    await tick(dut, 1)
+
+    # First, enter hires mode.
+    await run_until_pc(dut, 0x202)
+    await tick(dut, 1)
+    assert int(dut.u_cpu.disp_hires.value) == 1
+
+    # Seed buffers again so we can see the LORES clear.
+    dut.u_display.rows[0].value = 1 << 63
+    dut.u_display.hi_rows[0].value = (1 << 127) | (1 << 0)
+
+    await run_until_pc(dut, 0x204)
+    await tick(dut, 1)
+
+    assert int(dut.u_cpu.disp_hires.value) == 0
+    assert int(dut.u_display.rows[0].value) == 0
+    assert int(dut.u_display.hi_rows[0].value) == 0
+
+    await run_until_pc(dut, 0x206)
+    assert int(dut.u_cpu.V[2].value) == 1
+
 
 @cocotb.test()
 async def test_fx75_and_fx85_flags_roundtrip(dut):

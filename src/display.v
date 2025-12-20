@@ -1,6 +1,7 @@
 module chip8_display(
   input clk,
   input clear,
+  input hires,
 
   // Scroll operations (Super-CHIP).
   // scroll_dir: 0=down, 1=left, 2=right.
@@ -10,18 +11,19 @@ module chip8_display(
 
   // Draw one sprite byte at (x, y). Byte bits are MSB=bit7 -> x, bit0 -> x+7.
   input draw_we,
-  input [5:0] draw_x,
-  input [4:0] draw_y,
+  input [6:0] draw_x,
+  input [5:0] draw_y,
   input [7:0] draw_byte,
   output reg draw_collision,
 
   // Read a single pixel for video output.
-  input [5:0] read_x,
-  input [4:0] read_y,
+  input [6:0] read_x,
+  input [5:0] read_y,
   output read_pixel
 );
 
   reg [63:0] rows [0:31] /* verilator public_flat_rw */;
+  reg [127:0] hi_rows [0:63] /* verilator public_flat_rw */;
 
   integer i;
   integer r;
@@ -31,59 +33,101 @@ module chip8_display(
       for(i = 0; i < 32; i = i + 1) begin
         rows[i] <= 64'd0;
       end
+      for(i = 0; i < 64; i = i + 1) begin
+        hi_rows[i] <= 128'd0;
+      end
       draw_collision <= 0;
     end else if(scroll_we) begin
       draw_collision <= 0;
-      if (scroll_dir == 2'd0) begin
-        // Scroll down by N rows: move content downward, clear new rows at top.
-        shift = {28'd0, scroll_n};
-        if (shift > 0) begin
-          for (r = 31; r >= 0; r = r - 1) begin
-            if (r >= shift) rows[r] <= rows[r - shift];
-            else rows[r] <= 64'd0;
+      shift = {28'd0, scroll_n};
+      if (shift > 0) begin
+        if (hires) begin
+          if (scroll_dir == 2'd0) begin
+            // Scroll down by N rows: move content downward, clear new rows at top.
+            for (r = 63; r >= 0; r = r - 1) begin
+              if (r >= shift) hi_rows[r] <= hi_rows[r - shift];
+              else hi_rows[r] <= 128'd0;
+            end
+          end else if (scroll_dir == 2'd1) begin
+            // Scroll left by N pixels.
+            for (r = 0; r < 64; r = r + 1) begin
+              hi_rows[r] <= hi_rows[r] << shift;
+            end
+          end else if (scroll_dir == 2'd2) begin
+            // Scroll right by N pixels.
+            for (r = 0; r < 64; r = r + 1) begin
+              hi_rows[r] <= hi_rows[r] >> shift;
+            end
           end
-        end
-      end else if (scroll_dir == 2'd1) begin
-        // Scroll left by 4 pixels (or by scroll_n if provided).
-        shift = {28'd0, scroll_n};
-        if (shift > 0) begin
-          for (r = 0; r < 32; r = r + 1) begin
-            rows[r] <= rows[r] << shift;
-          end
-        end
-      end else if (scroll_dir == 2'd2) begin
-        // Scroll right by 4 pixels (or by scroll_n if provided).
-        shift = {28'd0, scroll_n};
-        if (shift > 0) begin
-          for (r = 0; r < 32; r = r + 1) begin
-            rows[r] <= rows[r] >> shift;
+        end else begin
+          if (scroll_dir == 2'd0) begin
+            // Scroll down by N rows: move content downward, clear new rows at top.
+            for (r = 31; r >= 0; r = r - 1) begin
+              if (r >= shift) rows[r] <= rows[r - shift];
+              else rows[r] <= 64'd0;
+            end
+          end else if (scroll_dir == 2'd1) begin
+            // Scroll left by N pixels.
+            for (r = 0; r < 32; r = r + 1) begin
+              rows[r] <= rows[r] << shift;
+            end
+          end else if (scroll_dir == 2'd2) begin
+            // Scroll right by N pixels.
+            for (r = 0; r < 32; r = r + 1) begin
+              rows[r] <= rows[r] >> shift;
+            end
           end
         end
       end
     end else if(draw_we) begin
-      reg [63:0] new_row;
-      reg [6:0] x_sum;
-      reg [5:0] x_eff;
-      reg [5:0] bit_pos;
-      reg [63:0] mask;
       reg collision_next;
       integer b;
 
       collision_next = 0;
-      new_row = rows[draw_y];
-      for(b = 0; b < 8; b = b + 1) begin
-        if(draw_byte[7 - b]) begin
-          x_sum = {1'b0, draw_x} + b[6:0];
-          x_eff = x_sum[5:0];
-          bit_pos = 6'd63 - x_eff;
-          mask = 64'h1 << bit_pos;
-          if(new_row[bit_pos]) begin
-            collision_next = 1'b1;
+
+      if (hires) begin
+        reg [127:0] new_row;
+        reg [7:0] x_sum;
+        reg [6:0] x_eff;
+        reg [6:0] bit_pos;
+        reg [127:0] mask;
+
+        new_row = hi_rows[draw_y];
+        for(b = 0; b < 8; b = b + 1) begin
+          if(draw_byte[7 - b]) begin
+            x_sum = {1'b0, draw_x} + b[7:0];
+            x_eff = x_sum[6:0];
+            bit_pos = 7'd127 - x_eff;
+            mask = 128'h1 << bit_pos;
+            if(new_row[bit_pos]) begin
+              collision_next = 1'b1;
+            end
+            new_row = new_row ^ mask;
           end
-          new_row = new_row ^ mask;
         end
+        hi_rows[draw_y] <= new_row;
+      end else begin
+        reg [63:0] new_row;
+        reg [6:0] x_sum;
+        reg [5:0] x_eff;
+        reg [5:0] bit_pos;
+        reg [63:0] mask;
+
+        new_row = rows[draw_y[4:0]];
+        for(b = 0; b < 8; b = b + 1) begin
+          if(draw_byte[7 - b]) begin
+            x_sum = {1'b0, draw_x[5:0]} + b[6:0];
+            x_eff = x_sum[5:0];
+            bit_pos = 6'd63 - x_eff;
+            mask = 64'h1 << bit_pos;
+            if(new_row[bit_pos]) begin
+              collision_next = 1'b1;
+            end
+            new_row = new_row ^ mask;
+          end
+        end
+        rows[draw_y[4:0]] <= new_row;
       end
-      rows[draw_y] <= new_row;
       draw_collision <= collision_next;
     end else begin
       draw_collision <= 0;
@@ -166,6 +210,17 @@ module chip8_display(
     end
   endfunction
 
-  assign read_pixel = pixel_from_row(rows[read_y], read_x);
+  function pixel_from_hi_row;
+    input [127:0] row;
+    input [6:0] x;
+    begin
+      if (!x[6]) pixel_from_hi_row = pixel_from_row(row[127:64], x[5:0]);
+      else pixel_from_hi_row = pixel_from_row(row[63:0], x[5:0]);
+    end
+  endfunction
+
+  assign read_pixel =
+    hires ? pixel_from_hi_row(hi_rows[read_y], read_x)
+          : pixel_from_row(rows[read_y[4:0]], read_x[5:0]);
 
 endmodule

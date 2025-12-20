@@ -12,10 +12,11 @@ module cpu (
   output reg [1:0] disp_scroll_dir,
   output reg [3:0] disp_scroll_n,
   output reg disp_draw_we,
-  output reg [5:0] disp_draw_x,
-  output reg [4:0] disp_draw_y,
+  output reg [6:0] disp_draw_x,
+  output reg [5:0] disp_draw_y,
   output reg [7:0] disp_draw_byte,
   input wire disp_draw_collision,
+  output reg disp_hires,
   output reg key_wait,
   output reg [3:0] key_wait_reg
 );
@@ -68,8 +69,8 @@ module cpu (
   reg [7:0] flags [0:7] /* verilator public_flat_rw */;  // SCHIP RPL flags (V0..V7)
 
   // Draw bookkeeping
-  reg [5:0] draw_x;
-  reg [4:0] draw_y;
+  reg [6:0] draw_x;
+  reg [5:0] draw_y;
   reg [3:0] draw_n;
   reg [3:0] draw_row;
   reg draw_collision;
@@ -157,8 +158,8 @@ module cpu (
   reg [7:0]  rng_next;
   reg [3:0]  SP_next;
 
-  reg [5:0]  draw_x_next;
-  reg [4:0]  draw_y_next;
+  reg [6:0]  draw_x_next;
+  reg [5:0]  draw_y_next;
   reg [3:0]  draw_n_next;
   reg [3:0]  draw_row_next;
   reg         draw_collision_next;
@@ -188,9 +189,10 @@ module cpu (
   reg [1:0]  disp_scroll_dir_next;
   reg [3:0]  disp_scroll_n_next;
   reg        disp_draw_we_next;
-  reg [5:0]  disp_draw_x_next;
-  reg [4:0]  disp_draw_y_next;
+  reg [6:0]  disp_draw_x_next;
+  reg [5:0]  disp_draw_y_next;
   reg [7:0]  disp_draw_byte_next;
+  reg        disp_hires_next;
   reg        key_wait_next;
   reg [3:0]  key_wait_reg_next;
 
@@ -335,6 +337,7 @@ module cpu (
     disp_draw_x_next = disp_draw_x;
     disp_draw_y_next = disp_draw_y;
     disp_draw_byte_next = disp_draw_byte;
+    disp_hires_next = disp_hires;
 
     key_wait_next = 1'b0;
     key_wait_reg_next = key_wait_reg;
@@ -402,6 +405,14 @@ module cpu (
               disp_scroll_we_next = 1'b1;
               disp_scroll_dir_next = 2'd1;  // left
               disp_scroll_n_next = 4'd4;
+            end else if (instr == 16'h00FE) begin
+              // 00FE: LORES (Super-CHIP). Switch to 64x32 mode and clear screen.
+              disp_hires_next = 1'b0;
+              disp_clear_next = 1'b1;
+            end else if (instr == 16'h00FF) begin
+              // 00FF: HIRES (Super-CHIP). Switch to 128x64 mode and clear screen.
+              disp_hires_next = 1'b1;
+              disp_clear_next = 1'b1;
             end else if (instr == 16'h00EE) begin
               // 00EE: RET (return from subroutine).
               if (SP != 0) begin
@@ -603,8 +614,8 @@ module cpu (
             //
             // We wait for vblank (one pulse per frame) before drawing. This makes
             // animation rate deterministic and avoids tearing.
-            draw_x_next = V[x][5:0];
-            draw_y_next = V[y][4:0];
+            draw_x_next = V[x][6:0];
+            draw_y_next = V[y][5:0];
             draw_n_next = instr[3:0];
             draw_row_next = 4'd0;
             draw_collision_next = 1'b0;
@@ -761,7 +772,7 @@ module cpu (
         disp_draw_we_next = 1'b1;
         disp_draw_x_next = draw_x;
         // draw_y is 0..31, draw_row is 0..15; we wrap at 32 by truncating to 5 bits.
-        disp_draw_y_next = (draw_y + draw_row);
+        disp_draw_y_next = draw_y + {2'd0, draw_row};
         disp_draw_byte_next = mem_read;
         state_next = ST_DRAW_WAIT;
       end
@@ -914,9 +925,10 @@ module cpu (
       disp_scroll_dir <= 2'd0;
       disp_scroll_n <= 4'd0;
       disp_draw_we <= 1'b0;
-      disp_draw_x <= 6'd0;
-      disp_draw_y <= 5'd0;
+      disp_draw_x <= 7'd0;
+      disp_draw_y <= 6'd0;
       disp_draw_byte <= 8'd0;
+      disp_hires <= 1'b0;
       key_wait <= 1'b0;
       key_wait_reg <= 4'd0;
 
@@ -925,8 +937,8 @@ module cpu (
       hi <= 8'd0;
       lo <= 8'd0;
 
-      draw_x <= 6'd0;
-      draw_y <= 5'd0;
+      draw_x <= 7'd0;
+      draw_y <= 6'd0;
       draw_n <= 4'd0;
       draw_row <= 4'd0;
       draw_collision <= 1'b0;
@@ -1002,6 +1014,7 @@ module cpu (
       disp_draw_x <= disp_draw_x_next;
       disp_draw_y <= disp_draw_y_next;
       disp_draw_byte <= disp_draw_byte_next;
+      disp_hires <= disp_hires_next;
       key_wait <= key_wait_next;
       key_wait_reg <= key_wait_reg_next;
 
