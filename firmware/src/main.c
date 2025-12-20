@@ -123,6 +123,11 @@ static uint8_t ascii_lower(uint8_t c) {
   return c;
 }
 
+static uint8_t ascii_upper(uint8_t c) {
+  if (c >= (uint8_t)'a' && c <= (uint8_t)'z') return (uint8_t)(c - 32u);
+  return c;
+}
+
 static uint8_t is_ch8_file(const char* name) {
   uint32_t len = (uint32_t)strlen(name);
   if (len < 4u) return 0;
@@ -137,7 +142,7 @@ static void copy_trunc(char* dst, uint32_t dst_size, const char* src) {
   if (dst_size == 0u) return;
   uint32_t i = 0;
   while (src[i] != '\0' && (i + 1u) < dst_size) {
-    dst[i] = src[i];
+    dst[i] = (char)ascii_upper((uint8_t)src[i]);
     ++i;
   }
   dst[i] = '\0';
@@ -208,7 +213,7 @@ static void draw_menu(uint32_t cursor, uint32_t selected_rom, uint8_t aspect_4_3
 
   if (fat_ok && g_rom_count == 0u) {
     for (uint32_t i = 0; i < kRomVisibleRows; ++i) ui_fill_row(kRomStartRow + i, 0);
-    ui_write_str(4, kRomStartRow, "(no .ch8 files found)", 0);
+    ui_write_str(4, kRomStartRow, "NO CH8 FILES FOUND", 0);
   } else {
     for (uint32_t i = 0; i < kRomVisibleRows; ++i) {
       uint32_t idx = g_rom_scroll + i;

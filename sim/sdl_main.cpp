@@ -148,6 +148,8 @@ static uint8_t ui_font_row(uint8_t ch, uint8_t row) {
   switch (ch) {
     case 0x00: glyph = 0x0000000000000000ULL; break;  // NUL -> blank
     case 0x20: glyph = 0x0000000000000000ULL; break;  // ' '
+    case 0x2A: glyph = 0x0024187E18240000ULL; break;  // '*'
+    case 0x2B: glyph = 0x0018187E18180000ULL; break;  // '+'
     case 0x2D: glyph = 0x000000007E000000ULL; break;  // '-'
     case 0x2E: glyph = 0x0000000000001818ULL; break;  // '.'
     case 0x2F: glyph = 0x060C183060C08000ULL; break;  // '/'
