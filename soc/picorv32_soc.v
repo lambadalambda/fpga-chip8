@@ -10,7 +10,7 @@
 // Keeping it standalone also means we can integrate it into the Nano20K build
 // without affecting the cocotb/Verilator simulation flow.
 module picorv32_soc #(
-  parameter integer MEM_WORDS = 32768  // 32768 words = 128 KiB
+  parameter integer MEM_WORDS = 16384  // 16384 words = 64 KiB
 ) (
   input             clk,
   input             resetn,
@@ -20,7 +20,7 @@ module picorv32_soc #(
   // UI tilemap readout (for the video renderer).
   // Address is (row * 80) + col for an 80x45 grid (0..3599).
   input      [11:0] ui_read_addr,
-  output reg [15:0] ui_read_data
+  output     [15:0] ui_read_data
 );
 
   // PicoRV32 memory bus.
@@ -97,12 +97,14 @@ module picorv32_soc #(
   localparam integer UI_CELLS = UI_COLS * UI_ROWS;  // 3600
   // Use a power-of-two backing store so synthesis can map this to block RAM.
   localparam integer UI_DEPTH = 4096;
-  localparam [11:0] UI_LAST = UI_CELLS[11:0] - 12'd1;
   localparam [15:0] UI_BLANK = {8'h00, 8'h20};  // attr=0, ch=' '
-  (* ram_style = "block" *)
-  reg [15:0] ui_cells [0:UI_DEPTH-1] /* verilator public_flat_rw */;
   reg ui_clear_active;
   reg [11:0] ui_clear_idx;
+
+  reg ui_ram_write_en;
+  reg [11:0] ui_ram_write_addr;
+  reg [15:0] ui_ram_write_data;
+  wire [15:0] ui_ram_read_data;
 
   integer i;
   initial begin
@@ -111,9 +113,6 @@ module picorv32_soc #(
     for (i = 0; i < MEM_WORDS; i = i + 1) begin
       memory[i] = 32'h0000_0000;
     end
-    for (i = 0; i < UI_DEPTH; i = i + 1) begin
-      ui_cells[i] = UI_BLANK;
-    end
 `endif
 
     // Firmware image (generated from firmware/build/chip8_menu.bin).
@@ -121,23 +120,31 @@ module picorv32_soc #(
     `include "picorv32_fw_init.vh"
   end
 
-  // Video-side tilemap read port: one-cycle latency so this can infer RAM.
-  always @(posedge clk) begin
-    if (!resetn) begin
-      ui_read_data <= UI_BLANK;
-    end else if (ui_read_addr < UI_CELLS[11:0]) begin
-      ui_read_data <= ui_cells[ui_read_addr];
-    end else begin
-      ui_read_data <= UI_BLANK;
-    end
-  end
+  // UI tilemap storage (BRAM-backed in synthesis; array model in Verilator).
+  ui_tile_ram u_ui_ram (
+    .clk(clk),
+    .resetn(resetn),
+    .write_en(ui_ram_write_en),
+    .write_addr(ui_ram_write_addr),
+    .write_data(ui_ram_write_data),
+    .read_addr((ui_read_addr < UI_CELLS[11:0]) ? ui_read_addr : 12'd0),
+    .read_data(ui_ram_read_data)
+  );
+
+  // Clamp out-of-range reads to blank (shouldn't happen with the 80x45 grid).
+  assign ui_read_data = (ui_read_addr < UI_CELLS[11:0]) ? ui_ram_read_data : UI_BLANK;
 
   // Simple 1-cycle-latency memory responder (like picorv32/testbench_ez.v).
   localparam [31:0] kMmioRegAddr = 32'h6000_0000;
   localparam [31:0] kUiClearAddr = 32'h6000_0004;
   localparam [31:0] kUiTileBase = 32'h6100_0000;
+  localparam [31:0] kUiTileEnd = kUiTileBase + (UI_CELLS * 4);
   wire [31:0] ui_tile_index_full = (mem_addr - kUiTileBase) >> 2;
   wire [11:0] ui_tile_index = ui_tile_index_full[11:0];
+  wire ui_cpu_tile_write =
+      mem_valid && !mem_ready &&
+      (mem_addr >= kUiTileBase) && (mem_addr < kUiTileEnd) &&
+      (mem_wstrb != 4'b0000);
 
   always @(posedge clk) begin
     if (!resetn) begin
@@ -148,18 +155,12 @@ module picorv32_soc #(
       // blank quickly, even before firmware draws anything.
       ui_clear_active <= 1'b1;
       ui_clear_idx <= 12'd0;
+      ui_ram_write_en <= 1'b0;
+      ui_ram_write_addr <= 12'd0;
+      ui_ram_write_data <= UI_BLANK;
     end else begin
       mem_ready <= 1'b0;
-
-      // Background clear engine (one cell per cycle).
-      if (ui_clear_active) begin
-        ui_cells[ui_clear_idx] <= UI_BLANK;
-        if (ui_clear_idx == UI_LAST) begin
-          ui_clear_active <= 1'b0;
-        end else begin
-          ui_clear_idx <= ui_clear_idx + 12'd1;
-        end
-      end
+      ui_ram_write_en <= 1'b0;
 
       if (mem_valid && !mem_ready) begin
         // RAM/ROM region.
@@ -190,20 +191,34 @@ module picorv32_soc #(
           end
         end
         // UI tilemap: 0x6100_0000 + idx*4, low 16 bits hold {attr,ch}.
-        else if ((mem_addr >= kUiTileBase) && (mem_addr < (kUiTileBase + (UI_CELLS * 4)))) begin
+        else if ((mem_addr >= kUiTileBase) && (mem_addr < kUiTileEnd)) begin
           mem_ready <= 1'b1;
           mem_rdata <= 32'h0000_0000;
           // Software writes a full 32-bit word (store word), so we can treat this
-          // as a single 16-bit write. Also: ignore writes while a clear is in
-          // progress to keep this as a single-write-port RAM for BRAM inference.
-          if (!ui_clear_active && (mem_wstrb != 4'b0000)) begin
-            ui_cells[ui_tile_index] <= mem_wdata[15:0];
+          // as a single 16-bit write.
+          if (mem_wstrb != 4'b0000) begin
+            ui_ram_write_en <= 1'b1;
+            ui_ram_write_addr <= ui_tile_index;
+            ui_ram_write_data <= mem_wdata[15:0];
           end
         end
         // Everything else: read as 0, ack immediately.
         else begin
           mem_ready <= 1'b1;
           mem_rdata <= 32'h0000_0000;
+        end
+      end
+
+      // Background clear engine (one cell per cycle). Give CPU writes priority
+      // so early firmware UI draws don't get dropped during the reset-clear.
+      if (ui_clear_active && !ui_cpu_tile_write) begin
+        ui_ram_write_en <= 1'b1;
+        ui_ram_write_addr <= ui_clear_idx;
+        ui_ram_write_data <= UI_BLANK;
+        if (ui_clear_idx == (UI_CELLS[11:0] - 12'd1)) begin
+          ui_clear_active <= 1'b0;
+        end else begin
+          ui_clear_idx <= ui_clear_idx + 12'd1;
         end
       end
     end

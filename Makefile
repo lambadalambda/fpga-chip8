@@ -47,6 +47,7 @@ $(SOC_FW_INIT): $(SOC_FW_BIN) tools/gen_picorv32_fw_init.py
 
 SDL_VERILOG_SOURCES := \
   $(VERILOG_SOURCES) \
+  $(PWD)/soc/ui_tile_ram.v \
   $(PWD)/soc/picorv32_soc.v \
   $(PWD)/picorv32/picorv32.v
 
@@ -125,7 +126,7 @@ $(NANO20K_SOC_MEM): $(NANO20K_SOC_ROM_STAMP) $(NANO20K_ROM) tools/gen_chip8_memo
 	python3 tools/gen_chip8_memory.py $(NANO20K_ROM) $(NANO20K_SOC_MEM)
 
 $(NANO20K_SOC_FS): $(NANO20K_SOC_MEM) nano20k/build_soc.tcl nano20k/src/chip8_soc_hdmi_top.v \
-	src/cpu.v src/display.v soc/picorv32_soc.v soc/ui_font8x8.v picorv32/picorv32.v $(SOC_FW_INIT) \
+	src/cpu.v src/display.v soc/picorv32_soc.v soc/ui_tile_ram.v soc/ui_font8x8.v picorv32/picorv32.v $(SOC_FW_INIT) \
 	hdmi_example/src/hdmi.cst hdmi_example/src/nano_20k_video.sdc \
 	nano20k/src/tmds_channel.v nano20k/src/dvi_tx_open.v hdmi_example/src/gowin_rpll/TMDS_rPLL.v \
 	hdmi_example/src/testpattern.v hdmi_example/src/key_led_ctrl.v

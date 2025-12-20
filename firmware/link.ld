@@ -1,15 +1,15 @@
-/* Minimal linker script for the future system-controller firmware.
+/* Minimal linker script for the system-controller firmware.
  *
- * This is a placeholder memory map until we wire up the softcore.
- * We currently place ROM at 0x0000_0000 and RAM at 0x0001_0000.
+ * For now the PicoRV32 SoC exposes a single contiguous RAM block starting at
+ * 0x0000_0000. We link everything into that one region so startup doesn't need
+ * to copy .data from ROM to RAM.
  */
 
 ENTRY(_start)
 
 MEMORY
 {
-  ROM (rx)  : ORIGIN = 0x00000000, LENGTH = 64K
-  RAM (rwx) : ORIGIN = 0x00010000, LENGTH = 64K
+  RAM (rwx) : ORIGIN = 0x00000000, LENGTH = 64K
 }
 
 SECTIONS
@@ -18,11 +18,11 @@ SECTIONS
     KEEP(*(.init))
     *(.text .text.*)
     *(.rodata .rodata.*)
-  } > ROM
+  } > RAM
 
   .data : {
     *(.data .data.*)
-  } > RAM AT > ROM
+  } > RAM
 
   .bss (NOLOAD) : {
     __bss_start = .;
@@ -34,4 +34,3 @@ SECTIONS
   . = ALIGN(16);
   _stack_top = ORIGIN(RAM) + LENGTH(RAM);
 }
-

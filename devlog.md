@@ -198,6 +198,99 @@ uses:
 
 - `nano20k/src/tmds_channel.v`: open TMDS encoder (control + video periods)
 - `nano20k/src/dvi_tx_open.v`: three encoders (B/G/R), three `OSER10` serializers, and a `TLVDS_OBUF`
+
+---
+
+## SoC UI tilemap RAM: fix Gowin FF overflow by using BRAM primitives
+
+## Symptom
+
+When building the SoC HDMI top (`chip8_soc_hdmi_top`) with Gowin (`make nano20k_soc`), synthesis failed
+with an FF/DFF resource overflow. The error looked like:
+
+- The UI tilemap (`ui_cells`) being inferred as **flip-flops** (DFF) instead of block RAM.
+- Total DFF usage exceeding the device limit (Tang Nano 20K has ~15k DFF available).
+
+The SoC UI tilemap was intended to be:
+
+- 80×45 = 3600 cells
+- each cell is 16 bits: `{attr[7:0], ch[7:0]}`
+
+Even though 3600×16 = 57,600 bits is not huge, an FF-based implementation costs one DFF per bit, which
+would be ~57k DFF by itself — far beyond the FPGA’s FF budget.
+
+## What we expected
+
+The tilemap should live in **block RAM** (BSRAM) so the UI can exist “for free” in terms of DFF usage:
+
+- The video side needs a **read port**.
+- Firmware needs a **write port** (MMIO tile writes).
+- A tiny “clear engine” also writes one cell per cycle after reset.
+
+This is a classic “dual port RAM” problem: 1 write port + 1 read port.
+
+## Why RAM inference didn’t work here
+
+The first version stored the tilemap as a plain Verilog array:
+
+- `reg [15:0] ui_cells [0:4095]`
+
+and tried to hint inference with attributes like `(* ram_style = "block" *)`.
+
+Even though this works in many toolchains, **GowinSynthesis still inferred the array as DFFs** for this
+design. The end result was a hard DFF limit error.
+
+## The fix
+
+### 1) Split out the tilemap into a dedicated RAM module
+
+We created `soc/ui_tile_ram.v` and moved all tilemap storage into it.
+
+This has two implementations:
+
+- **Verilator (`ifdef VERILATOR`)**: a normal `reg [15:0] ui_cells [0:4095]` so the SDL sim can still
+  “peek” tile contents for debugging.
+- **Synthesis (else)**: explicit instantiation of Gowin **DPB** block RAM primitives.
+
+### 2) Force BSRAM usage by instantiating DPB (4× banks of 1024×16)
+
+The DPB primitive conveniently supports 16‑bit wide dual-port RAM. We implement the full 4096‑deep
+tilemap as four banks:
+
+- bank select: `addr[11:10]`
+- index within bank: `addr[9:0]`
+
+Port usage:
+
+- Port A: write (selected bank only)
+- Port B: read (always enabled)
+
+The module provides a **one-cycle synchronous** read (`read_data` registers one cycle after `read_addr`)
+so it matches the existing “one-cycle latency” HDMI overlay pipeline.
+
+### 3) SoC wiring changes
+
+`soc/picorv32_soc.v` now:
+
+- drives the RAM module via a small write interface (`ui_ram_write_*`)
+- arbitrates between:
+  - CPU MMIO tile writes (priority)
+  - the background clear engine (one cell per cycle)
+
+### 4) Align firmware link map with the SoC memory
+
+The SoC’s `memory[]` is now **64 KiB** (`MEM_WORDS = 16384`), which fits comfortably in Gowin BSRAM.
+
+The firmware linker script was updated so everything links into that one RAM region:
+
+- ROM/RAM split removed for now
+- avoids needing a `.data` copy routine at startup
+
+## Verification
+
+- `make test` still passes.
+- `make nano20k_soc` completes and produces `build/nano20k_soc/chip8_nano20k_soc.fs`.
+
   array for the clock + 3 data lanes.
 
 The Nano 20K top now instantiates `dvi_tx_open` directly, fed by:

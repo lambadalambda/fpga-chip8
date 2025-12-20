@@ -242,7 +242,8 @@ static void fill_pixels(Vtop* top, std::vector<uint32_t>* pixels) {
 
   for (int row = 0; row < kUiRows; ++row) {
     for (int col = 0; col < kUiCols; ++col) {
-      uint16_t cell = r->chip8_top__DOT__u_soc__DOT__ui_cells[row * kUiCols + col];
+      uint16_t cell =
+          r->chip8_top__DOT__u_soc__DOT__u_ui_ram__DOT__ui_cells[row * kUiCols + col];
       uint8_t ch = static_cast<uint8_t>(cell & 0xFF);
       uint8_t attr = static_cast<uint8_t>((cell >> 8) & 0xFF);
       bool invert = (attr & 0x01) != 0;
