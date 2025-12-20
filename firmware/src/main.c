@@ -17,6 +17,8 @@ static const uint32_t kUiClear = 0x60000004u;     // write: start clear, read bi
 static const uint32_t kButtons = 0x60000008u;     // read: button events (auto-clears)
 static const uint32_t kUiTileBase = 0x61000000u;  // tile RAM: 0x6100_0000 + idx*4
 
+static const uint32_t kChip8MemBase = 0x62000000u;  // CHIP-8 RAM loader window (byte address)
+
 static uint32_t g_mmio_ctrl;
 static FATFS g_fs;
 
@@ -95,6 +97,11 @@ static void draw_fat_row(uint32_t row, uint8_t fat_ok) {
   ui_write_str(7, row, fat_ok ? "MOUNTED" : "NOT MOUNTED", 0);
 }
 
+static void draw_status_row(uint32_t row, const char* msg) {
+  ui_fill_row(row, 0);
+  ui_write_str(2, row, msg, 0);
+}
+
 static void draw_menu(uint32_t cursor, uint32_t selected_rom, uint8_t aspect_4_3, uint8_t sd_ok, uint8_t fat_ok) {
   static const char* kRom0 = "HEART_MONITOR.CH8";
   static const char* kRom1 = "1-CHIP8-LOGO.CH8";
@@ -134,6 +141,44 @@ static void chip8_pulse_reset(void) {
   mmio_write(kMmioReg, g_mmio_ctrl);
 }
 
+static inline void chip8_mem_write8(uint16_t addr, uint8_t value) {
+  *(volatile uint8_t*)(kChip8MemBase + (uint32_t)addr) = value;
+}
+
+static uint8_t chip8_load_rom(const char* path, uint32_t* out_size) {
+  FIL f;
+  FRESULT fr = f_open(&f, path, FA_READ);
+  if (fr != FR_OK) return 0;
+
+  uint8_t buf[256];
+  UINT br = 0;
+  uint32_t dst = 0x200u;
+  uint32_t total = 0;
+
+  while (1) {
+    fr = f_read(&f, buf, sizeof buf, &br);
+    if (fr != FR_OK) {
+      (void)f_close(&f);
+      return 0;
+    }
+    if (br == 0) break;
+
+    for (UINT i = 0; i < br; ++i) {
+      if (dst >= 4096u) {
+        (void)f_close(&f);
+        return 0;
+      }
+      chip8_mem_write8((uint16_t)dst, buf[i]);
+      ++dst;
+      ++total;
+    }
+  }
+
+  (void)f_close(&f);
+  if (out_size) *out_size = total;
+  return 1;
+}
+
 int main(void) {
   // Draw a simple text UI (full-screen tilemap rendered by the FPGA).
   ui_clear();
@@ -143,9 +188,10 @@ int main(void) {
   uint8_t aspect_4_3 = 0;
   uint8_t sd_ok = 0;
   uint8_t fat_ok = 0;
+  uint8_t chip8_run = 0;
 
   // Keep CHIP-8 held in reset until we've loaded a ROM (future: from SD).
-  chip8_set_control_bits(aspect_4_3, selected_rom, /*run=*/0);
+  chip8_set_control_bits(aspect_4_3, selected_rom, chip8_run);
 
   ui_write_str(2, 13, "SD: INIT...", 0);
   sd_ok = (uint8_t)sd_card_init();
@@ -167,13 +213,36 @@ int main(void) {
     if (events & 0x1u) {  // S1: SELECT
       if (cursor <= 2u) {
         selected_rom = cursor;
+        chip8_run = 0;
+        chip8_set_control_bits(aspect_4_3, selected_rom, chip8_run);
+
+        if (!fat_ok) {
+          draw_status_row(16, "ERROR: FAT NOT MOUNTED");
+        } else {
+          static const char* kPaths[3] = {
+              "0:/roms/heart_monitor.ch8",
+              "0:/roms/1-chip8-logo.ch8",
+              "0:/roms/5-quirks.ch8",
+          };
+
+          draw_status_row(16, "LOADING ROM...");
+          uint32_t loaded = 0;
+          uint8_t ok = chip8_load_rom(kPaths[selected_rom], &loaded);
+          draw_status_row(16, ok ? "ROM LOADED" : "ERROR: LOAD FAILED");
+
+          if (ok) {
+            // Start the CHIP-8 core. The FPGA also asserts a short reset when
+            // soc_run rises (soc_mmio_reg[2]).
+            chip8_run = 1;
+          }
+        }
       } else if (cursor == 3u) {
         aspect_4_3 ^= 1u;
       } else {
         chip8_pulse_reset();
       }
 
-      chip8_set_control_bits(aspect_4_3, selected_rom, /*run=*/0);
+      chip8_set_control_bits(aspect_4_3, selected_rom, chip8_run);
 
       draw_menu(cursor, selected_rom, aspect_4_3, sd_ok, fat_ok);
       delay_cycles(200000);
