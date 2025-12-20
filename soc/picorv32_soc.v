@@ -15,8 +15,17 @@ module picorv32_soc #(
   input             clk,
   input             resetn,
   input      [ 1:0] buttons,
+  input             sd_miso,
+  output reg        sd_cs_n,
+  output reg        sd_clk,
+  output reg        sd_mosi,
   output            trap,
   output reg [31:0] mmio_reg,
+
+  // CHIP-8 memory loader port (byte writes into CHIP-8 RAM).
+  output reg        chip8_mem_we,
+  output reg [11:0] chip8_mem_addr,
+  output reg [ 7:0] chip8_mem_write,
 
   // UI tilemap readout (for the video renderer).
   // Address is (row * 80) + col for an 80x45 grid (0..3599).
@@ -140,6 +149,8 @@ module picorv32_soc #(
   localparam [31:0] kUiClearAddr = 32'h6000_0004;
   localparam [31:0] kUiTileBase = 32'h6100_0000;
   localparam [31:0] kUiTileEnd = kUiTileBase + (UI_CELLS * 4);
+  localparam [31:0] kChip8MemBase = 32'h6200_0000;
+  localparam [31:0] kChip8MemEnd = kChip8MemBase + 32'd4096;
   wire [31:0] ui_tile_index_full = (mem_addr - kUiTileBase) >> 2;
   wire [11:0] ui_tile_index = ui_tile_index_full[11:0];
   wire ui_cpu_tile_write =
@@ -165,11 +176,28 @@ module picorv32_soc #(
       (mem_addr == kButtonsAddr) &&
       (mem_wstrb == 4'b0000);
 
+  // ------------------------------------------------------------
+  // SD card SPI peripheral (very small MMIO-driven SPI master).
+  // SPI mode 0: clock idle low, sample MISO on rising edge.
+  localparam [31:0] kSdSpiCtrlAddr = 32'h6000_0010;  // bit0: cs_n
+  localparam [31:0] kSdSpiXferAddr = 32'h6000_0014;  // write: tx byte, read: rx byte (bit31 busy)
+
+  localparam [15:0] kSdSpiHalfDiv = 16'd200;  // ~74.25MHz / (2*200) ≈ 185kHz
+  reg sd_spi_busy;
+  reg [15:0] sd_spi_div_cnt;
+  reg [7:0] sd_spi_tx;
+  reg [7:0] sd_spi_rx;
+  reg [7:0] sd_spi_rx_shift;
+  reg [2:0] sd_spi_bit;
+
   always @(posedge clk) begin
     if (!resetn) begin
       mem_ready <= 1'b0;
       mem_rdata <= 32'h0000_0000;
       mmio_reg <= 32'h0000_0000;
+      chip8_mem_we <= 1'b0;
+      chip8_mem_addr <= 12'd0;
+      chip8_mem_write <= 8'h00;
       // Start by clearing the UI tilemap after reset so the display comes up
       // blank quickly, even before firmware draws anything.
       ui_clear_active <= 1'b1;
@@ -180,13 +208,49 @@ module picorv32_soc #(
       btn_s1_sync <= 2'b00;
       btn_s2_sync <= 2'b00;
       button_events <= 2'b00;
+
+      sd_cs_n <= 1'b1;
+      sd_clk <= 1'b0;
+      sd_mosi <= 1'b1;
+      sd_spi_busy <= 1'b0;
+      sd_spi_div_cnt <= 16'd0;
+      sd_spi_tx <= 8'hFF;
+      sd_spi_rx <= 8'hFF;
+      sd_spi_rx_shift <= 8'h00;
+      sd_spi_bit <= 3'd0;
     end else begin
       mem_ready <= 1'b0;
       ui_ram_write_en <= 1'b0;
+      chip8_mem_we <= 1'b0;
 
       btn_s1_sync <= {btn_s1_sync[0], buttons[0]};
       btn_s2_sync <= {btn_s2_sync[0], buttons[1]};
       button_events <= button_read ? 2'b00 : button_events_now;
+
+      // Advance SPI transfer state machine (one half-period per kSdSpiHalfDiv cycles).
+      if (sd_spi_busy) begin
+        if (sd_spi_div_cnt != 0) begin
+          sd_spi_div_cnt <= sd_spi_div_cnt - 16'd1;
+        end else begin
+          sd_spi_div_cnt <= kSdSpiHalfDiv;
+          if (!sd_clk) begin
+            // Rising edge: sample MISO.
+            sd_clk <= 1'b1;
+            sd_spi_rx_shift[sd_spi_bit] <= sd_miso;
+          end else begin
+            // Falling edge: advance to next bit / finish.
+            sd_clk <= 1'b0;
+            if (sd_spi_bit == 3'd0) begin
+              sd_spi_busy <= 1'b0;
+              sd_spi_rx <= sd_spi_rx_shift;
+              sd_mosi <= 1'b1;
+            end else begin
+              sd_spi_bit <= sd_spi_bit - 3'd1;
+              sd_mosi <= sd_spi_tx[sd_spi_bit - 3'd1];
+            end
+          end
+        end
+      end
 
       if (mem_valid && !mem_ready) begin
         // RAM/ROM region.
@@ -207,10 +271,48 @@ module picorv32_soc #(
           if (mem_wstrb[2]) mmio_reg[23:16] <= mem_wdata[23:16];
           if (mem_wstrb[3]) mmio_reg[31:24] <= mem_wdata[31:24];
         end
+        // CHIP-8 memory loader window: 0x6200_0000 + byte offset.
+        // Intended for firmware ROM loading while the CHIP-8 core is held in reset.
+        else if ((mem_addr >= kChip8MemBase) && (mem_addr < kChip8MemEnd)) begin
+          mem_ready <= 1'b1;
+          mem_rdata <= 32'h0000_0000;
+          if (mem_wstrb != 4'b0000) begin
+            chip8_mem_we <= 1'b1;
+            // Base is 0x...000 and the window is 4 KiB, so the offset is just
+            // the low 12 bits of the address.
+            chip8_mem_addr <= mem_addr[11:0];
+            if (mem_wstrb[0]) chip8_mem_write <= mem_wdata[ 7: 0];
+            else if (mem_wstrb[1]) chip8_mem_write <= mem_wdata[15: 8];
+            else if (mem_wstrb[2]) chip8_mem_write <= mem_wdata[23:16];
+            else chip8_mem_write <= mem_wdata[31:24];
+          end
+        end
         // Buttons: read latched edge events (auto-clears on read).
         else if (mem_addr == kButtonsAddr) begin
           mem_ready <= 1'b1;
           mem_rdata <= {22'd0, button_level, 6'd0, button_events_now};
+        end
+        // SD SPI control (chip select).
+        else if (mem_addr == kSdSpiCtrlAddr) begin
+          mem_ready <= 1'b1;
+          mem_rdata <= {29'd0, sd_spi_busy, sd_miso, sd_cs_n};
+          if (mem_wstrb != 4'b0000) begin
+            sd_cs_n <= mem_wdata[0];
+          end
+        end
+        // SD SPI transfer (byte).
+        else if (mem_addr == kSdSpiXferAddr) begin
+          mem_ready <= 1'b1;
+          mem_rdata <= {sd_spi_busy, 23'd0, sd_spi_rx};
+          if (!sd_spi_busy && (mem_wstrb != 4'b0000)) begin
+            sd_spi_busy <= 1'b1;
+            sd_spi_div_cnt <= kSdSpiHalfDiv;
+            sd_spi_tx <= mem_wdata[7:0];
+            sd_spi_rx_shift <= 8'h00;
+            sd_spi_bit <= 3'd7;
+            sd_clk <= 1'b0;
+            sd_mosi <= mem_wdata[7];
+          end
         end
         // UI control: clear tilemap (write) / read busy status.
         else if (mem_addr == kUiClearAddr) begin

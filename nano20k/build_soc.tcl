@@ -8,6 +8,7 @@ add_file -type verilog [file join $root_dir hdmi_example/src/gowin_rpll/TMDS_rPL
 add_file -type verilog [file join $root_dir hdmi_example/src/key_led_ctrl.v]
 add_file -type verilog [file join $root_dir hdmi_example/src/testpattern.v]
 add_file -type cst [file join $root_dir hdmi_example/src/hdmi.cst]
+add_file -type cst [file join $root_dir nano20k/src/soc_sd.cst]
 add_file -type sdc [file join $root_dir hdmi_example/src/nano_20k_video.sdc]
 
 # Open TMDS (DVI/HDMI) transmitter (no encrypted IP)
@@ -17,15 +18,13 @@ add_file -type verilog [file join $root_dir nano20k/src/dvi_tx_open.v]
 # Chip-8 core
 add_file -type verilog [file join $root_dir src/cpu.v]
 add_file -type verilog [file join $root_dir src/display.v]
+add_file -type verilog [file join $root_dir src/memory.v]
 
 # PicoRV32 softcore + minimal SoC wrapper
 add_file -type verilog [file join $root_dir picorv32/picorv32.v]
 add_file -type verilog [file join $root_dir soc/picorv32_soc.v]
 add_file -type verilog [file join $root_dir soc/ui_tile_ram.v]
 add_file -type verilog [file join $root_dir soc/ui_font8x8.v]
-
-# Generated memory with hardcoded ROM.
-add_file -type verilog [file join $root_dir build/nano20k_soc/chip8_memory_rom.v]
 
 # Top
 add_file -type verilog [file join $root_dir nano20k/src/chip8_soc_hdmi_top.v]

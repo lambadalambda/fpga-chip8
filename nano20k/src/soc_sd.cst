@@ -1,0 +1,19 @@
+// Additional constraints for the PicoRV32 SoC build (Tang Nano 20K):
+// - microSD in SPI mode (using the board's SDIO pins)
+
+// SD DAT3 is used as CS (active low) in SPI mode.
+IO_LOC "O_sd_cs_n" 81;
+IO_PORT "O_sd_cs_n" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+
+// SD CLK (SPI SCK)
+IO_LOC "O_sd_clk" 83;
+IO_PORT "O_sd_clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
+// SD CMD (SPI MOSI)
+IO_LOC "O_sd_cmd" 82;
+IO_PORT "O_sd_cmd" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
+// SD DAT0 (SPI MISO)
+IO_LOC "I_sd_dat0" 84;
+IO_PORT "I_sd_dat0" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+

@@ -109,25 +109,14 @@ $(NANO20K_FS): $(NANO20K_MEM) nano20k/build.tcl nano20k/src/chip8_hdmi_top.v \
 # Gowin Tang Nano 20K build (PicoRV32 SoC variant) ---------------------------
 NANO20K_SOC_BUILD_DIR ?= build/nano20k_soc
 NANO20K_SOC_TCL ?= nano20k/build_soc.tcl
-NANO20K_SOC_MEM := $(NANO20K_SOC_BUILD_DIR)/chip8_memory_rom.v
-NANO20K_SOC_ROM_STAMP := $(NANO20K_SOC_BUILD_DIR)/rom_path.stamp
 NANO20K_SOC_FS := $(NANO20K_SOC_BUILD_DIR)/chip8_nano20k_soc.fs
 
 .PHONY: nano20k_soc
 nano20k_soc: $(NANO20K_SOC_FS)
 
-$(NANO20K_SOC_ROM_STAMP): FORCE
-	@mkdir -p $(NANO20K_SOC_BUILD_DIR)
-	@echo "$(NANO20K_ROM)" > $@.tmp
-	@if [ -f $@ ] && cmp -s $@.tmp $@; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
-
-$(NANO20K_SOC_MEM): $(NANO20K_SOC_ROM_STAMP) $(NANO20K_ROM) tools/gen_chip8_memory.py
-	@mkdir -p $(NANO20K_SOC_BUILD_DIR)
-	python3 tools/gen_chip8_memory.py $(NANO20K_ROM) $(NANO20K_SOC_MEM)
-
-$(NANO20K_SOC_FS): $(NANO20K_SOC_MEM) nano20k/build_soc.tcl nano20k/src/chip8_soc_hdmi_top.v \
-	src/cpu.v src/display.v soc/picorv32_soc.v soc/ui_tile_ram.v soc/ui_font8x8.v picorv32/picorv32.v $(SOC_FW_INIT) \
-	hdmi_example/src/hdmi.cst hdmi_example/src/nano_20k_video.sdc \
+$(NANO20K_SOC_FS): nano20k/build_soc.tcl nano20k/src/chip8_soc_hdmi_top.v \
+	src/cpu.v src/display.v src/memory.v soc/picorv32_soc.v soc/ui_tile_ram.v soc/ui_font8x8.v picorv32/picorv32.v $(SOC_FW_INIT) \
+	hdmi_example/src/hdmi.cst nano20k/src/soc_sd.cst hdmi_example/src/nano_20k_video.sdc \
 	nano20k/src/tmds_channel.v nano20k/src/dvi_tx_open.v hdmi_example/src/gowin_rpll/TMDS_rPLL.v \
 	hdmi_example/src/testpattern.v hdmi_example/src/key_led_ctrl.v
 	@[ -x "$(GOWIN_SH)" ] || (echo "gw_sh not found at $(GOWIN_SH)"; exit 1)

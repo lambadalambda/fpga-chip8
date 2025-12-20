@@ -2,12 +2,16 @@ module chip8_soc_hdmi_top (
   input             I_clk,         // 27MHz
   input             I_rst,
   input             I_key,
+  input             I_sd_dat0,      // SD DAT0 (MISO in SPI mode)
   output      [4:0] O_led,
   output            running,
   output            O_tmds_clk_p,
   output            O_tmds_clk_n,
   output      [2:0] O_tmds_data_p,  // {r,g,b}
-  output      [2:0] O_tmds_data_n
+  output      [2:0] O_tmds_data_n,
+  output            O_sd_clk,       // SD CLK (SPI SCK)
+  output            O_sd_cmd,       // SD CMD (SPI MOSI)
+  output            O_sd_cs_n       // SD DAT3 (SPI CS, active low)
 );
 
   // ------------------------------------------------------------
@@ -118,6 +122,9 @@ module chip8_soc_hdmi_top (
   wire [31:0] soc_mmio_reg;
   wire [15:0] soc_ui_read_data;
   wire [11:0] soc_ui_read_addr;
+  wire soc_chip8_mem_we;
+  wire [11:0] soc_chip8_mem_addr;
+  wire [7:0] soc_chip8_mem_write;
 
   // CHIP-8 framebuffer coordinates (used both for CHIP-8 pixels and the SoC overlay).
   wire [5:0] chip_x;
@@ -135,17 +142,27 @@ module chip8_soc_hdmi_top (
   // cycles after `hdmi4_rst_n` is released so the CPU always comes up in a known state.
   reg [7:0] cpu_reset_cnt;
   reg cpu_reset;
+  reg soc_run_d1;
   reg soc_chip8_reset_req_d1;
   wire soc_chip8_reset_pos = soc_mmio_reg[1] & ~soc_chip8_reset_req_d1;
+  wire soc_run = soc_mmio_reg[2];
+  wire soc_run_pos = soc_run & ~soc_run_d1;
   always @(posedge pix_clk or negedge hdmi4_rst_n) begin
     if (!hdmi4_rst_n) begin
       cpu_reset_cnt <= 8'd64;
       cpu_reset <= 1'b1;
+      soc_run_d1 <= 1'b0;
       soc_chip8_reset_req_d1 <= 1'b0;
     end else begin
+      soc_run_d1 <= soc_run;
       soc_chip8_reset_req_d1 <= soc_mmio_reg[1];
 
-      if (soc_chip8_reset_pos) begin
+      // Hold the CHIP-8 core in reset until firmware has loaded a ROM and
+      // explicitly requests it to run (soc_mmio_reg[2]).
+      if (!soc_run) begin
+        cpu_reset_cnt <= 8'd64;
+        cpu_reset <= 1'b1;
+      end else if (soc_run_pos || soc_chip8_reset_pos) begin
         cpu_reset_cnt <= 8'd64;
         cpu_reset <= 1'b1;
       end else if (cpu_reset_cnt != 0) begin
@@ -177,8 +194,15 @@ module chip8_soc_hdmi_top (
     .clk(pix_clk),
     .resetn(soc_resetn),
     .buttons({I_rst, I_key}),
+    .sd_miso(I_sd_dat0),
+    .sd_cs_n(O_sd_cs_n),
+    .sd_clk(O_sd_clk),
+    .sd_mosi(O_sd_cmd),
     .trap(soc_trap),
     .mmio_reg(soc_mmio_reg),
+    .chip8_mem_we(soc_chip8_mem_we),
+    .chip8_mem_addr(soc_chip8_mem_addr),
+    .chip8_mem_write(soc_chip8_mem_write),
     .ui_read_addr(soc_ui_read_addr),
     .ui_read_data(soc_ui_read_data)
   );
@@ -232,12 +256,19 @@ module chip8_soc_hdmi_top (
     .key_wait_reg(key_wait_reg)
   );
 
+  // While the CHIP-8 core is held in reset (soc_run=0), the PicoRV32 firmware
+  // can write bytes into CHIP-8 RAM via the SoC loader port.
+  wire chip8_loading = ~soc_run;
+  wire [11:0] mem_addr_mux = chip8_loading ? soc_chip8_mem_addr : mem_addr;
+  wire mem_we_mux = chip8_loading ? soc_chip8_mem_we : mem_we;
+  wire [7:0] mem_write_mux = chip8_loading ? soc_chip8_mem_write : mem_write;
+
   chip8_memory u_mem (
     .clk(pix_clk),
-    .addr(mem_addr),
+    .addr(mem_addr_mux),
     .dout(mem_read),
-    .we(mem_we),
-    .din(mem_write)
+    .we(mem_we_mux),
+    .din(mem_write_mux)
   );
 
   // ------------------------------------------------------------

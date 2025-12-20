@@ -67,8 +67,15 @@ module chip8_top(
     .clk(clk),
     .resetn(~reset),
     .buttons(2'b00),
+    .sd_miso(1'b1),
+    .sd_cs_n(),
+    .sd_clk(),
+    .sd_mosi(),
     .trap(soc_trap),
     .mmio_reg(soc_mmio_reg),
+    .chip8_mem_we(),
+    .chip8_mem_addr(),
+    .chip8_mem_write(),
     .ui_read_addr(12'd0),
     .ui_read_data(soc_ui_read_data)
   );
