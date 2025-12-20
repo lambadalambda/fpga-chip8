@@ -178,16 +178,16 @@ module chip8_soc_hdmi_top (
 
   wire soc_trap;
   wire [31:0] soc_mmio_reg;
-  wire soc_overlay_pixel;
+  wire [15:0] soc_ui_read_data;
+  wire [11:0] soc_ui_read_addr;
 
   picorv32_soc u_soc (
     .clk(pix_clk),
     .resetn(soc_resetn),
     .trap(soc_trap),
     .mmio_reg(soc_mmio_reg),
-    .overlay_read_x(chip_x),
-    .overlay_read_y(chip_y),
-    .overlay_read_pixel(soc_overlay_pixel)
+    .ui_read_addr(soc_ui_read_addr),
+    .ui_read_data(soc_ui_read_data)
   );
 
   wire [11:0] mem_addr;
@@ -440,7 +440,7 @@ module chip8_soc_hdmi_top (
   wire romE_ok = (rom_20e == 8'hD1);
   wire romF_ok = (rom_20f == 8'h0D);
 
-  wire chip_on = tp_de_in && in_chip_region && (disp_pixel_on | soc_overlay_pixel);
+  wire chip_on = tp_de_in && in_chip_region && disp_pixel_on;
 
   wire dbg_any =
       dbg_clear_in || dbg_draw_in ||
@@ -495,25 +495,122 @@ module chip8_soc_hdmi_top (
       (dbg_fill_rom0 || dbg_fill_rom1 || dbg_fill_romE || dbg_fill_romF) ? 8'h00 :
       dbg_outline ? 8'h40 : 8'h00;
 
-  // Priority: screen border > chip border > debug squares > chip pixels.
+  // ------------------------------------------------------------
+  // UI tilemap overlay + 1-cycle pipeline
+  // The SoC provides tile data with a 1-cycle latency (to infer RAM), so we
+  // pipeline the "what pixel are we drawing" signals by one cycle too.
+
+  // Compute tile index for a full-screen 80x45 grid (16x16 pixels per tile).
+  // Address = (row * 80) + col = (row*64) + (row*16) + col.
+  wire [6:0] ui_col = active_x[10:4];  // 0..79
+  wire [5:0] ui_row = active_y[9:4];   // 0..44
+  wire [11:0] ui_row_x64 = {ui_row, 6'd0};
+  wire [11:0] ui_row_x16 = {2'd0, ui_row, 4'd0};
+  wire [11:0] ui_col_ext = {5'd0, ui_col};
+  wire [11:0] ui_addr = ui_row_x64 + ui_row_x16 + ui_col_ext;
+
+  assign soc_ui_read_addr = tp_de_in ? ui_addr : 12'd0;
+
+  // Per-pixel font coordinates within the 16x16 tile (8x8 font scaled 2x).
+  reg [2:0] ui_font_x_d1;
+  reg [2:0] ui_font_y_d1;
+
+  // Delay sync + debug overlays by one cycle to match soc_ui_read_data.
+  reg vid_de_d1;
+  reg vid_hs_d1;
+  reg vid_vs_d1;
+  reg border_on_d1;
+  reg chip_border_on_d1;
+  reg dbg_any_d1;
+  reg [7:0] dbg_r_d1;
+  reg [7:0] dbg_g_d1;
+  reg [7:0] dbg_b_d1;
+  reg chip_on_d1;
+
+  always @(posedge pix_clk or negedge hdmi4_rst_n) begin
+    if (!hdmi4_rst_n) begin
+      ui_font_x_d1 <= 3'd0;
+      ui_font_y_d1 <= 3'd0;
+      vid_de_d1 <= 1'b0;
+      vid_hs_d1 <= 1'b0;
+      vid_vs_d1 <= 1'b0;
+      border_on_d1 <= 1'b0;
+      chip_border_on_d1 <= 1'b0;
+      dbg_any_d1 <= 1'b0;
+      dbg_r_d1 <= 8'h00;
+      dbg_g_d1 <= 8'h00;
+      dbg_b_d1 <= 8'h00;
+      chip_on_d1 <= 1'b0;
+    end else begin
+      ui_font_x_d1 <= active_x[3:1];
+      ui_font_y_d1 <= active_y[3:1];
+      vid_de_d1 <= tp_de_in;
+      vid_hs_d1 <= tp_hs_in;
+      vid_vs_d1 <= tp_vs_in;
+      border_on_d1 <= border_on;
+      chip_border_on_d1 <= chip_border_on;
+      dbg_any_d1 <= dbg_any;
+      dbg_r_d1 <= dbg_r;
+      dbg_g_d1 <= dbg_g;
+      dbg_b_d1 <= dbg_b;
+      chip_on_d1 <= chip_on;
+    end
+  end
+
+  wire [7:0] ui_ch = soc_ui_read_data[7:0];
+  wire ui_invert = soc_ui_read_data[8];
+
+  wire [7:0] ui_font_bits;
+  ui_font8x8 u_ui_font (
+    .char_code(ui_ch),
+    .row(ui_font_y_d1),
+    .pixels(ui_font_bits)
+  );
+
+  function font_bit_from_row;
+    input [7:0] row_bits;
+    input [2:0] x;
+    begin
+      case (x)
+        3'd0: font_bit_from_row = row_bits[7];
+        3'd1: font_bit_from_row = row_bits[6];
+        3'd2: font_bit_from_row = row_bits[5];
+        3'd3: font_bit_from_row = row_bits[4];
+        3'd4: font_bit_from_row = row_bits[3];
+        3'd5: font_bit_from_row = row_bits[2];
+        3'd6: font_bit_from_row = row_bits[1];
+        3'd7: font_bit_from_row = row_bits[0];
+        default: font_bit_from_row = 1'b0;
+      endcase
+    end
+  endfunction
+
+  wire ui_glyph_bit = font_bit_from_row(ui_font_bits, ui_font_x_d1);
+  wire ui_pixel_active = vid_de_d1 && (ui_invert ? 1'b1 : ui_glyph_bit);
+  wire ui_pixel_white = vid_de_d1 && (ui_invert ? ~ui_glyph_bit : ui_glyph_bit);
+
+  // Priority: screen border > chip border > debug squares > UI text > chip pixels.
   wire [7:0] vid_r =
-      border_on     ? 8'h00 :
-      chip_border_on ? 8'hFF :
-      dbg_any ? dbg_r :
-      chip_on        ? 8'hFF : 8'h00;
+      border_on_d1      ? 8'h00 :
+      chip_border_on_d1 ? 8'hFF :
+      dbg_any_d1        ? dbg_r_d1 :
+      ui_pixel_active   ? (ui_pixel_white ? 8'hFF : 8'h00) :
+      chip_on_d1        ? 8'hFF : 8'h00;
   wire [7:0] vid_g =
-      border_on     ? 8'hFF :
-      chip_border_on ? 8'h00 :
-      dbg_any ? dbg_g :
-      chip_on        ? 8'hFF : 8'h00;
+      border_on_d1      ? 8'hFF :
+      chip_border_on_d1 ? 8'h00 :
+      dbg_any_d1        ? dbg_g_d1 :
+      ui_pixel_active   ? (ui_pixel_white ? 8'hFF : 8'h00) :
+      chip_on_d1        ? 8'hFF : 8'h00;
   wire [7:0] vid_b =
-      border_on     ? 8'h00 :
-      chip_border_on ? 8'h00 :
-      dbg_any ? dbg_b :
-      chip_on        ? 8'hFF : 8'h00;
-  wire vid_de = tp_de_in;
-  wire vid_hs = tp_hs_in;
-  wire vid_vs = tp_vs_in;
+      border_on_d1      ? 8'h00 :
+      chip_border_on_d1 ? 8'h00 :
+      dbg_any_d1        ? dbg_b_d1 :
+      ui_pixel_active   ? (ui_pixel_white ? 8'hFF : 8'h00) :
+      chip_on_d1        ? 8'hFF : 8'h00;
+  wire vid_de = vid_de_d1;
+  wire vid_hs = vid_hs_d1;
+  wire vid_vs = vid_vs_d1;
 
   // ------------------------------------------------------------
   // HDMI output

@@ -18,8 +18,16 @@
 #include "Vtop___024root.h"
 #include "verilated.h"
 
-static constexpr int kWidth = 64;
-static constexpr int kHeight = 32;
+static constexpr int kChip8W = 64;
+static constexpr int kChip8H = 32;
+
+// Match the Nano20K HDMI build's 720p active area (1280x720) and square-pixel
+// CHIP-8 mapping (16x16 scaling, centered).
+static constexpr int kScreenW = 1280;
+static constexpr int kScreenH = 720;
+static constexpr int kChipScale = 16;
+static constexpr int kChipXStart = 128;
+static constexpr int kChipYStart = 104;
 static constexpr uint32_t kOnColor = 0xFFFFFFFF;   // ARGB white
 static constexpr uint32_t kOffColor = 0xFF000000;  // ARGB black
 
@@ -135,33 +143,157 @@ static void tick(Vtop* top) {
   top->eval();
 }
 
-static void fill_pixels(Vtop* top, uint32_t* pixels) {
-  auto* r = top->rootp;
-  for (int y = 0; y < kHeight; ++y) {
-    uint64_t row = r->chip8_top__DOT__u_display__DOT__rows[y];
-#ifdef WITH_SOC
-    row |= r->chip8_top__DOT__u_soc__DOT__overlay_rows[y];
-#endif
-    for (int x = 0; x < kWidth; ++x) {
-      bool on = (row >> (63 - x)) & 1ULL;
-      pixels[y * kWidth + x] = on ? kOnColor : kOffColor;
-    }
+static uint8_t ui_font_row(uint8_t ch, uint8_t row) {
+  uint64_t glyph = 0;
+  switch (ch) {
+    case 0x00: glyph = 0x0000000000000000ULL; break;  // NUL -> blank
+    case 0x20: glyph = 0x0000000000000000ULL; break;  // ' '
+    case 0x2D: glyph = 0x000000007E000000ULL; break;  // '-'
+    case 0x2E: glyph = 0x0000000000001818ULL; break;  // '.'
+    case 0x2F: glyph = 0x060C183060C08000ULL; break;  // '/'
+    case 0x3A: glyph = 0x0018180000181800ULL; break;  // ':'
+    case 0x3C: glyph = 0x000C183030180C00ULL; break;  // '<'
+    case 0x3E: glyph = 0x0030180C0C183000ULL; break;  // '>'
+    case 0x5B: glyph = 0x1E18181818181E00ULL; break;  // '['
+    case 0x5D: glyph = 0x7818181818187800ULL; break;  // ']'
+    case 0x5F: glyph = 0x0000000000007E00ULL; break;  // '_'
+
+    case 0x30: glyph = 0x3C666E7666663C00ULL; break;  // '0'
+    case 0x31: glyph = 0x1838181818187E00ULL; break;  // '1'
+    case 0x32: glyph = 0x3C66060C18307E00ULL; break;  // '2'
+    case 0x33: glyph = 0x3C66061C06663C00ULL; break;  // '3'
+    case 0x34: glyph = 0x0C1C2C4C7E0C0C00ULL; break;  // '4'
+    case 0x35: glyph = 0x7E607C0606663C00ULL; break;  // '5'
+    case 0x36: glyph = 0x1C30607C66663C00ULL; break;  // '6'
+    case 0x37: glyph = 0x7E66060C18181800ULL; break;  // '7'
+    case 0x38: glyph = 0x3C66663C66663C00ULL; break;  // '8'
+    case 0x39: glyph = 0x3C66663E060C3800ULL; break;  // '9'
+
+    case 0x41: glyph = 0x183C66667E666600ULL; break;  // 'A'
+    case 0x42: glyph = 0x7C66667C66667C00ULL; break;  // 'B'
+    case 0x43: glyph = 0x3C66606060663C00ULL; break;  // 'C'
+    case 0x44: glyph = 0x786C6666666C7800ULL; break;  // 'D'
+    case 0x45: glyph = 0x7E60607C60607E00ULL; break;  // 'E'
+    case 0x46: glyph = 0x7E60607C60606000ULL; break;  // 'F'
+    case 0x47: glyph = 0x3C66606E66663C00ULL; break;  // 'G'
+    case 0x48: glyph = 0x6666667E66666600ULL; break;  // 'H'
+    case 0x49: glyph = 0x7E18181818187E00ULL; break;  // 'I'
+    case 0x4A: glyph = 0x0E06060606663C00ULL; break;  // 'J'
+    case 0x4B: glyph = 0x666C7870786C6600ULL; break;  // 'K'
+    case 0x4C: glyph = 0x6060606060607E00ULL; break;  // 'L'
+    case 0x4D: glyph = 0x63777F6B63636300ULL; break;  // 'M'
+    case 0x4E: glyph = 0x66767E7E6E666600ULL; break;  // 'N'
+    case 0x4F: glyph = 0x3C66666666663C00ULL; break;  // 'O'
+    case 0x50: glyph = 0x7C66667C60606000ULL; break;  // 'P'
+    case 0x51: glyph = 0x3C6666666E3C0E00ULL; break;  // 'Q'
+    case 0x52: glyph = 0x7C66667C786C6600ULL; break;  // 'R'
+    case 0x53: glyph = 0x3C66603C06663C00ULL; break;  // 'S'
+    case 0x54: glyph = 0x7E18181818181800ULL; break;  // 'T'
+    case 0x55: glyph = 0x6666666666663C00ULL; break;  // 'U'
+    case 0x56: glyph = 0x66666666663C1800ULL; break;  // 'V'
+    case 0x57: glyph = 0x6363636B7F776300ULL; break;  // 'W'
+    case 0x58: glyph = 0x66663C183C666600ULL; break;  // 'X'
+    case 0x59: glyph = 0x6666663C18181800ULL; break;  // 'Y'
+    case 0x5A: glyph = 0x7E060C1830607E00ULL; break;  // 'Z'
+
+    default: glyph = 0x3C66060C18001800ULL; break;  // '?'
+  }
+
+  switch (row & 7) {
+    case 0: return static_cast<uint8_t>((glyph >> 56) & 0xFF);
+    case 1: return static_cast<uint8_t>((glyph >> 48) & 0xFF);
+    case 2: return static_cast<uint8_t>((glyph >> 40) & 0xFF);
+    case 3: return static_cast<uint8_t>((glyph >> 32) & 0xFF);
+    case 4: return static_cast<uint8_t>((glyph >> 24) & 0xFF);
+    case 5: return static_cast<uint8_t>((glyph >> 16) & 0xFF);
+    case 6: return static_cast<uint8_t>((glyph >> 8) & 0xFF);
+    default: return static_cast<uint8_t>(glyph & 0xFF);
   }
 }
 
-static void render(Vtop* top, SDL_Renderer* renderer, SDL_Texture* tex) {
-  uint32_t pixels[kWidth * kHeight];
-  fill_pixels(top, pixels);
+static void fill_pixels(Vtop* top, std::vector<uint32_t>* pixels) {
+  auto* r = top->rootp;
+  pixels->assign(kScreenW * kScreenH, kOffColor);
+  uint32_t* base = pixels->data();
 
-  SDL_UpdateTexture(tex, nullptr, pixels, kWidth * sizeof(uint32_t));
+  // Render CHIP-8 framebuffer into the centered 1024x512 region.
+  for (int y = 0; y < kChip8H; ++y) {
+    uint64_t row = r->chip8_top__DOT__u_display__DOT__rows[y];
+    for (int x = 0; x < kChip8W; ++x) {
+      bool on = (row >> (63 - x)) & 1ULL;
+      if (!on) continue;
+      const int sx = kChipXStart + x * kChipScale;
+      const int sy = kChipYStart + y * kChipScale;
+      for (int dy = 0; dy < kChipScale; ++dy) {
+        uint32_t* out = pixels->data() + (sy + dy) * kScreenW + sx;
+        for (int dx = 0; dx < kChipScale; ++dx) {
+          out[dx] = kOnColor;
+        }
+      }
+    }
+  }
+
+#ifdef WITH_SOC
+  // Render a full-screen 80x45 character tilemap (16x16 pixels per tile).
+  static constexpr int kUiCols = 80;
+  static constexpr int kUiRows = 45;
+  static constexpr int kTileW = 16;
+  static constexpr int kTileH = 16;
+
+  for (int row = 0; row < kUiRows; ++row) {
+    for (int col = 0; col < kUiCols; ++col) {
+      uint16_t cell = r->chip8_top__DOT__u_soc__DOT__ui_cells[row * kUiCols + col];
+      uint8_t ch = static_cast<uint8_t>(cell & 0xFF);
+      uint8_t attr = static_cast<uint8_t>((cell >> 8) & 0xFF);
+      bool invert = (attr & 0x01) != 0;
+
+      if (!invert && (ch == 0x00 || ch == 0x20)) {
+        continue;  // blank cell
+      }
+
+      const int x0 = col * kTileW;
+      const int y0 = row * kTileH;
+
+      if (invert) {
+        // Fill background white, then draw glyph in black.
+        for (int py = 0; py < kTileH; ++py) {
+          uint32_t* out = pixels->data() + (y0 + py) * kScreenW + x0;
+          for (int px = 0; px < kTileW; ++px) out[px] = kOnColor;
+        }
+      }
+
+      for (int fy = 0; fy < 8; ++fy) {
+        uint8_t bits = ui_font_row(ch, static_cast<uint8_t>(fy));
+        for (int fx = 0; fx < 8; ++fx) {
+          bool bit = (bits >> (7 - fx)) & 1;
+          if (!bit) continue;
+          const int px0 = x0 + fx * 2;
+          const int py0 = y0 + fy * 2;
+          uint32_t color = invert ? kOffColor : kOnColor;
+          base[(py0 + 0) * kScreenW + (px0 + 0)] = color;
+          base[(py0 + 0) * kScreenW + (px0 + 1)] = color;
+          base[(py0 + 1) * kScreenW + (px0 + 0)] = color;
+          base[(py0 + 1) * kScreenW + (px0 + 1)] = color;
+        }
+      }
+    }
+  }
+#endif
+}
+
+static void render(Vtop* top, SDL_Renderer* renderer, SDL_Texture* tex) {
+  static std::vector<uint32_t> pixels;
+  fill_pixels(top, &pixels);
+
+  SDL_UpdateTexture(tex, nullptr, pixels.data(), kScreenW * sizeof(uint32_t));
   SDL_RenderClear(renderer);
   SDL_RenderCopy(renderer, tex, nullptr, nullptr);
   SDL_RenderPresent(renderer);
 }
 
 static void dump_bmp(Vtop* top, const std::string& path) {
-  uint32_t pixels[kWidth * kHeight];
-  fill_pixels(top, pixels);
+  std::vector<uint32_t> pixels;
+  fill_pixels(top, &pixels);
 
   std::ofstream out(path, std::ios::binary);
   if (!out) {
@@ -169,7 +301,7 @@ static void dump_bmp(Vtop* top, const std::string& path) {
     return;
   }
 
-  const uint32_t data_size = kWidth * kHeight * 4;
+  const uint32_t data_size = kScreenW * kScreenH * 4;
   const uint32_t file_size = 14 + 40 + data_size;
 
   auto write_u16 = [&](uint16_t v) {
@@ -194,8 +326,8 @@ static void dump_bmp(Vtop* top, const std::string& path) {
 
   // BITMAPINFOHEADER (40 bytes)
   write_u32(40);
-  write_i32(kWidth);
-  write_i32(kHeight);
+  write_i32(kScreenW);
+  write_i32(kScreenH);
   write_u16(1);
   write_u16(32);
   write_u32(0);
@@ -206,9 +338,9 @@ static void dump_bmp(Vtop* top, const std::string& path) {
   write_u32(0);
 
   // Pixels are stored bottom-up for BMP.
-  for (int y = kHeight - 1; y >= 0; --y) {
-    for (int x = 0; x < kWidth; ++x) {
-      uint32_t argb = pixels[y * kWidth + x];
+  for (int y = kScreenH - 1; y >= 0; --y) {
+    for (int x = 0; x < kScreenW; ++x) {
+      uint32_t argb = pixels[y * kScreenW + x];
       uint8_t a = static_cast<uint8_t>((argb >> 24) & 0xFF);
       uint8_t r = static_cast<uint8_t>((argb >> 16) & 0xFF);
       uint8_t g = static_cast<uint8_t>((argb >> 8) & 0xFF);
@@ -339,7 +471,7 @@ int main(int argc, char** argv) {
 
   if (use_sdl) {
     win = SDL_CreateWindow("Chip-8 SDL sim", SDL_WINDOWPOS_CENTERED,
-                           SDL_WINDOWPOS_CENTERED, 640, 320, SDL_WINDOW_RESIZABLE);
+                           SDL_WINDOWPOS_CENTERED, 1280, 720, SDL_WINDOW_RESIZABLE);
     if (!win) {
       std::cerr << "SDL_CreateWindow failed: " << SDL_GetError() << "\n";
       use_sdl = false;
@@ -355,9 +487,9 @@ int main(int argc, char** argv) {
       std::cerr << "SDL_CreateRenderer failed: " << SDL_GetError() << "\n";
       use_sdl = false;
     } else {
-      SDL_RenderSetLogicalSize(renderer, kWidth, kHeight);
+      SDL_RenderSetLogicalSize(renderer, kScreenW, kScreenH);
       tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
-                              SDL_TEXTUREACCESS_STREAMING, kWidth, kHeight);
+                              SDL_TEXTUREACCESS_STREAMING, kScreenW, kScreenH);
       if (!tex) {
         std::cerr << "SDL_CreateTexture failed: " << SDL_GetError() << "\n";
         use_sdl = false;
