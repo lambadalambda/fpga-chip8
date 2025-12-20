@@ -2,6 +2,12 @@ module chip8_display(
   input clk,
   input clear,
 
+  // Scroll operations (Super-CHIP).
+  // scroll_dir: 0=down, 1=left, 2=right.
+  input scroll_we,
+  input [1:0] scroll_dir,
+  input [3:0] scroll_n,
+
   // Draw one sprite byte at (x, y). Byte bits are MSB=bit7 -> x, bit0 -> x+7.
   input draw_we,
   input [5:0] draw_x,
@@ -18,12 +24,42 @@ module chip8_display(
   reg [63:0] rows [0:31] /* verilator public_flat_rw */;
 
   integer i;
+  integer r;
+  integer shift;
   always @(posedge clk) begin
     if(clear) begin
       for(i = 0; i < 32; i = i + 1) begin
         rows[i] <= 64'd0;
       end
       draw_collision <= 0;
+    end else if(scroll_we) begin
+      draw_collision <= 0;
+      if (scroll_dir == 2'd0) begin
+        // Scroll down by N rows: move content downward, clear new rows at top.
+        shift = {28'd0, scroll_n};
+        if (shift > 0) begin
+          for (r = 31; r >= 0; r = r - 1) begin
+            if (r >= shift) rows[r] <= rows[r - shift];
+            else rows[r] <= 64'd0;
+          end
+        end
+      end else if (scroll_dir == 2'd1) begin
+        // Scroll left by 4 pixels (or by scroll_n if provided).
+        shift = {28'd0, scroll_n};
+        if (shift > 0) begin
+          for (r = 0; r < 32; r = r + 1) begin
+            rows[r] <= rows[r] << shift;
+          end
+        end
+      end else if (scroll_dir == 2'd2) begin
+        // Scroll right by 4 pixels (or by scroll_n if provided).
+        shift = {28'd0, scroll_n};
+        if (shift > 0) begin
+          for (r = 0; r < 32; r = r + 1) begin
+            rows[r] <= rows[r] >> shift;
+          end
+        end
+      end
     end else if(draw_we) begin
       reg [63:0] new_row;
       reg [6:0] x_sum;

@@ -1041,3 +1041,77 @@ async def test_00fd_exit_halts_execution(dut):
 
     assert int(dut.u_cpu.PC.value) == pc_after_exit
     assert int(dut.u_cpu.V[1].value) == 0
+
+
+@cocotb.test()
+async def test_00cn_scroll_down_n(dut):
+    if not hasattr(dut.u_display, "rows"):
+        raise OSError("display memory not implemented yet")
+
+    ram = dut.u_mem.ram
+
+    # 00Cn: SCD nibble (SCHIP) - scroll down by N rows.
+    write_opcode(ram, 0x200, 0x00C2)  # scroll down 2
+    write_opcode(ram, 0x202, 0x6201)  # V2 = 1 (marker)
+
+    await reset_and_start(dut)
+
+    # Wait for the post-reset display clear pulse to complete.
+    await tick(dut, 1)
+
+    # Seed a simple pattern into the framebuffer before the opcode runs.
+    dut.u_display.rows[0].value = 1 << 63  # pixel at x=0
+    dut.u_display.rows[1].value = 1 << 62  # pixel at x=1
+
+    await run_until_pc(dut, 0x202)
+    # The display is synchronous; scroll applies on the next clock edge.
+    await tick(dut, 1)
+
+    assert int(dut.u_display.rows[0].value) == 0
+    assert int(dut.u_display.rows[1].value) == 0
+    assert int(dut.u_display.rows[2].value) == (1 << 63)
+    assert int(dut.u_display.rows[3].value) == (1 << 62)
+
+
+@cocotb.test()
+async def test_00fb_scroll_right_4(dut):
+    if not hasattr(dut.u_display, "rows"):
+        raise OSError("display memory not implemented yet")
+
+    ram = dut.u_mem.ram
+
+    # 00FB: SCR (SCHIP) - scroll right by 4 pixels.
+    write_opcode(ram, 0x200, 0x00FB)
+    write_opcode(ram, 0x202, 0x6201)  # marker
+
+    await reset_and_start(dut)
+    await tick(dut, 1)
+    dut.u_display.rows[0].value = 1 << 63  # pixel at x=0
+
+    await run_until_pc(dut, 0x202)
+    await tick(dut, 1)
+
+    # Pixel should move from x=0 -> x=4 (bit 63 -> bit 59).
+    assert int(dut.u_display.rows[0].value) == (1 << 59)
+
+
+@cocotb.test()
+async def test_00fc_scroll_left_4(dut):
+    if not hasattr(dut.u_display, "rows"):
+        raise OSError("display memory not implemented yet")
+
+    ram = dut.u_mem.ram
+
+    # 00FC: SCL (SCHIP) - scroll left by 4 pixels.
+    write_opcode(ram, 0x200, 0x00FC)
+    write_opcode(ram, 0x202, 0x6201)  # marker
+
+    await reset_and_start(dut)
+    await tick(dut, 1)
+    dut.u_display.rows[0].value = 1 << 59  # pixel at x=4
+
+    await run_until_pc(dut, 0x202)
+    await tick(dut, 1)
+
+    # Pixel should move from x=4 -> x=0 (bit 59 -> bit 63).
+    assert int(dut.u_display.rows[0].value) == (1 << 63)

@@ -8,6 +8,9 @@ module cpu (
   output reg mem_we,
   output reg [7:0] mem_write,
   output reg disp_clear,
+  output reg disp_scroll_we,
+  output reg [1:0] disp_scroll_dir,
+  output reg [3:0] disp_scroll_n,
   output reg disp_draw_we,
   output reg [5:0] disp_draw_x,
   output reg [4:0] disp_draw_y,
@@ -179,6 +182,9 @@ module cpu (
   reg        mem_we_next;
   reg [7:0]  mem_write_next;
   reg        disp_clear_next;
+  reg        disp_scroll_we_next;
+  reg [1:0]  disp_scroll_dir_next;
+  reg [3:0]  disp_scroll_n_next;
   reg        disp_draw_we_next;
   reg [5:0]  disp_draw_x_next;
   reg [4:0]  disp_draw_y_next;
@@ -315,6 +321,9 @@ module cpu (
     mem_write_next = mem_write;
 
     disp_clear_next = 1'b0;
+    disp_scroll_we_next = 1'b0;
+    disp_scroll_dir_next = disp_scroll_dir;
+    disp_scroll_n_next = disp_scroll_n;
     disp_draw_we_next = 1'b0;
     disp_draw_x_next = disp_draw_x;
     disp_draw_y_next = disp_draw_y;
@@ -367,6 +376,21 @@ module cpu (
             if (instr == 16'h00E0) begin
               // 00E0: CLS (clear screen).
               disp_clear_next = 1'b1;
+            end else if (instr[15:4] == 12'h00C) begin
+              // 00Cn: SCD nibble (Super-CHIP). Scroll down by N rows.
+              disp_scroll_we_next = 1'b1;
+              disp_scroll_dir_next = 2'd0;  // down
+              disp_scroll_n_next = instr[3:0];
+            end else if (instr == 16'h00FB) begin
+              // 00FB: SCR (Super-CHIP). Scroll right by 4 pixels.
+              disp_scroll_we_next = 1'b1;
+              disp_scroll_dir_next = 2'd2;  // right
+              disp_scroll_n_next = 4'd4;
+            end else if (instr == 16'h00FC) begin
+              // 00FC: SCL (Super-CHIP). Scroll left by 4 pixels.
+              disp_scroll_we_next = 1'b1;
+              disp_scroll_dir_next = 2'd1;  // left
+              disp_scroll_n_next = 4'd4;
             end else if (instr == 16'h00EE) begin
               // 00EE: RET (return from subroutine).
               if (SP != 0) begin
@@ -861,6 +885,9 @@ module cpu (
       mem_we <= 1'b0;
       mem_write <= 8'd0;
       disp_clear <= 1'b1;
+      disp_scroll_we <= 1'b0;
+      disp_scroll_dir <= 2'd0;
+      disp_scroll_n <= 4'd0;
       disp_draw_we <= 1'b0;
       disp_draw_x <= 6'd0;
       disp_draw_y <= 5'd0;
@@ -940,6 +967,9 @@ module cpu (
       mem_we <= mem_we_next;
       mem_write <= mem_write_next;
       disp_clear <= disp_clear_next;
+      disp_scroll_we <= disp_scroll_we_next;
+      disp_scroll_dir <= disp_scroll_dir_next;
+      disp_scroll_n <= disp_scroll_n_next;
       disp_draw_we <= disp_draw_we_next;
       disp_draw_x <= disp_draw_x_next;
       disp_draw_y <= disp_draw_y_next;

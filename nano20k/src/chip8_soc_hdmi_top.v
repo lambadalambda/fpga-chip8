@@ -228,6 +228,9 @@ module chip8_soc_hdmi_top (
   wire [7:0] mem_write;
 
   wire disp_clear;
+  wire disp_scroll_we;
+  wire [1:0] disp_scroll_dir;
+  wire [3:0] disp_scroll_n;
   wire disp_draw_we;
   wire [5:0] disp_draw_x;
   wire [4:0] disp_draw_y;
@@ -247,6 +250,9 @@ module chip8_soc_hdmi_top (
     .mem_we(mem_we),
     .mem_write(mem_write),
     .disp_clear(disp_clear),
+    .disp_scroll_we(disp_scroll_we),
+    .disp_scroll_dir(disp_scroll_dir),
+    .disp_scroll_n(disp_scroll_n),
     .disp_draw_we(disp_draw_we),
     .disp_draw_x(disp_draw_x),
     .disp_draw_y(disp_draw_y),
@@ -318,6 +324,9 @@ module chip8_soc_hdmi_top (
   chip8_display u_display (
     .clk(pix_clk),
     .clear(disp_clear),
+    .scroll_we(disp_scroll_we),
+    .scroll_dir(disp_scroll_dir),
+    .scroll_n(disp_scroll_n),
     .draw_we(disp_draw_we),
     .draw_x(disp_draw_x),
     .draw_y(disp_draw_y),
