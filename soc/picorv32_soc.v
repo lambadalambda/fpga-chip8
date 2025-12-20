@@ -14,6 +14,7 @@ module picorv32_soc #(
 ) (
   input             clk,
   input             resetn,
+  input      [ 1:0] buttons,
   output            trap,
   output reg [31:0] mmio_reg,
 
@@ -146,6 +147,24 @@ module picorv32_soc #(
       (mem_addr >= kUiTileBase) && (mem_addr < kUiTileEnd) &&
       (mem_wstrb != 4'b0000);
 
+  // ------------------------------------------------------------
+  // Button input handling
+  // buttons[0] = S1 (select), buttons[1] = S2 (next)
+  // We latch rising edges into button_events so firmware polling can't miss them.
+  localparam [31:0] kButtonsAddr = 32'h6000_0008;
+  reg [1:0] btn_s1_sync;
+  reg [1:0] btn_s2_sync;
+  wire btn_s1_pos = btn_s1_sync[0] & ~btn_s1_sync[1];
+  wire btn_s2_pos = btn_s2_sync[0] & ~btn_s2_sync[1];
+  wire [1:0] button_level = {btn_s2_sync[0], btn_s1_sync[0]};
+  wire [1:0] button_pos = {btn_s2_pos, btn_s1_pos};
+  reg [1:0] button_events;
+  wire [1:0] button_events_now = button_events | button_pos;
+  wire button_read =
+      mem_valid && !mem_ready &&
+      (mem_addr == kButtonsAddr) &&
+      (mem_wstrb == 4'b0000);
+
   always @(posedge clk) begin
     if (!resetn) begin
       mem_ready <= 1'b0;
@@ -158,9 +177,16 @@ module picorv32_soc #(
       ui_ram_write_en <= 1'b0;
       ui_ram_write_addr <= 12'd0;
       ui_ram_write_data <= UI_BLANK;
+      btn_s1_sync <= 2'b00;
+      btn_s2_sync <= 2'b00;
+      button_events <= 2'b00;
     end else begin
       mem_ready <= 1'b0;
       ui_ram_write_en <= 1'b0;
+
+      btn_s1_sync <= {btn_s1_sync[0], buttons[0]};
+      btn_s2_sync <= {btn_s2_sync[0], buttons[1]};
+      button_events <= button_read ? 2'b00 : button_events_now;
 
       if (mem_valid && !mem_ready) begin
         // RAM/ROM region.
@@ -180,6 +206,11 @@ module picorv32_soc #(
           if (mem_wstrb[1]) mmio_reg[15: 8] <= mem_wdata[15: 8];
           if (mem_wstrb[2]) mmio_reg[23:16] <= mem_wdata[23:16];
           if (mem_wstrb[3]) mmio_reg[31:24] <= mem_wdata[31:24];
+        end
+        // Buttons: read latched edge events (auto-clears on read).
+        else if (mem_addr == kButtonsAddr) begin
+          mem_ready <= 1'b1;
+          mem_rdata <= {22'd0, button_level, 6'd0, button_events_now};
         end
         // UI control: clear tilemap (write) / read busy status.
         else if (mem_addr == kUiClearAddr) begin

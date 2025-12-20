@@ -66,6 +66,7 @@ module chip8_top(
   picorv32_soc u_soc (
     .clk(clk),
     .resetn(~reset),
+    .buttons(2'b00),
     .trap(soc_trap),
     .mmio_reg(soc_mmio_reg),
     .ui_read_addr(12'd0),

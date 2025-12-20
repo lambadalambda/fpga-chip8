@@ -10,13 +10,13 @@ module chip8_soc_hdmi_top (
   output      [2:0] O_tmds_data_n
 );
 
-  wire I_rst_n = ~I_rst;
-
   // ------------------------------------------------------------
   // HDMI clocking (from hdmi_example, kept as-is)
   wire serial_clk;
   wire pll_lock;
-  wire hdmi4_rst_n = I_rst_n & pll_lock;
+  // No external reset button needed for now; use PLL lock as the global reset.
+  // (The CPU/SoC each have their own reset stretch counters below.)
+  wire hdmi4_rst_n = pll_lock;
 
   wire pix_clk;
 
@@ -112,34 +112,22 @@ module chip8_soc_hdmi_top (
   wire [15:0] key_state = 16'h0000;
   wire vblank = vs_pos;  // 1-cycle pulse at ~60Hz
 
+  // ------------------------------------------------------------
+  // PicoRV32 SoC (future: SD card + ROM loader + menus)
+  wire soc_trap;
+  wire [31:0] soc_mmio_reg;
+  wire [15:0] soc_ui_read_data;
+  wire [11:0] soc_ui_read_addr;
+
   // CHIP-8 framebuffer coordinates (used both for CHIP-8 pixels and the SoC overlay).
   wire [5:0] chip_x;
   wire [4:0] chip_y;
 
-  // Aspect toggle (square pixels vs 4:3-stretched pixels).
-  // Use the on-board key (S2, wired to I_key) and apply the change on vblank so it doesn't
-  // change mid-frame.
-  reg [1:0] mode_key_sync;
-  wire mode_key_pos = mode_key_sync[0] & ~mode_key_sync[1];
+  // Aspect mode (square pixels vs 4:3-stretched pixels).
+  // Controlled by SoC firmware via soc_mmio_reg[0] and applied on vblank so it
+  // doesn't change mid-frame.
   reg aspect_4_3;
   reg aspect_toggle_pending;
-
-  always @(posedge pix_clk or negedge hdmi4_rst_n) begin
-    if (!hdmi4_rst_n) begin
-      mode_key_sync <= 2'b00;
-      aspect_4_3 <= 1'b0;
-      aspect_toggle_pending <= 1'b0;
-    end else begin
-      mode_key_sync <= {mode_key_sync[0], I_key};
-      if (mode_key_pos) begin
-        aspect_toggle_pending <= 1'b1;
-      end
-      if (vblank && aspect_toggle_pending) begin
-        aspect_4_3 <= ~aspect_4_3;
-        aspect_toggle_pending <= 1'b0;
-      end
-    end
-  end
 
   // NOTE: The CHIP-8 CPU reset is synchronous. Our pixel clock only starts once the PLL
   // locks and the clock divider is released, so a raw reset based on `hdmi4_rst_n` would
@@ -147,20 +135,29 @@ module chip8_soc_hdmi_top (
   // cycles after `hdmi4_rst_n` is released so the CPU always comes up in a known state.
   reg [7:0] cpu_reset_cnt;
   reg cpu_reset;
+  reg soc_chip8_reset_req_d1;
+  wire soc_chip8_reset_pos = soc_mmio_reg[1] & ~soc_chip8_reset_req_d1;
   always @(posedge pix_clk or negedge hdmi4_rst_n) begin
     if (!hdmi4_rst_n) begin
       cpu_reset_cnt <= 8'd64;
       cpu_reset <= 1'b1;
-    end else if (cpu_reset_cnt != 0) begin
-      cpu_reset_cnt <= cpu_reset_cnt - 8'd1;
-      cpu_reset <= 1'b1;
+      soc_chip8_reset_req_d1 <= 1'b0;
     end else begin
-      cpu_reset <= 1'b0;
+      soc_chip8_reset_req_d1 <= soc_mmio_reg[1];
+
+      if (soc_chip8_reset_pos) begin
+        cpu_reset_cnt <= 8'd64;
+        cpu_reset <= 1'b1;
+      end else if (cpu_reset_cnt != 0) begin
+        cpu_reset_cnt <= cpu_reset_cnt - 8'd1;
+        cpu_reset <= 1'b1;
+      end else begin
+        cpu_reset <= 1'b0;
+      end
     end
   end
 
   // ------------------------------------------------------------
-  // PicoRV32 SoC (future: SD card + ROM loader + menus)
   // Keep the reset low for a few cycles for the same reason as the CHIP-8 CPU.
   reg [7:0] soc_reset_cnt;
   reg soc_resetn;
@@ -176,19 +173,30 @@ module chip8_soc_hdmi_top (
     end
   end
 
-  wire soc_trap;
-  wire [31:0] soc_mmio_reg;
-  wire [15:0] soc_ui_read_data;
-  wire [11:0] soc_ui_read_addr;
-
   picorv32_soc u_soc (
     .clk(pix_clk),
     .resetn(soc_resetn),
+    .buttons({I_rst, I_key}),
     .trap(soc_trap),
     .mmio_reg(soc_mmio_reg),
     .ui_read_addr(soc_ui_read_addr),
     .ui_read_data(soc_ui_read_data)
   );
+
+  always @(posedge pix_clk or negedge hdmi4_rst_n) begin
+    if (!hdmi4_rst_n) begin
+      aspect_4_3 <= 1'b0;
+      aspect_toggle_pending <= 1'b0;
+    end else begin
+      if (soc_mmio_reg[0] != aspect_4_3) begin
+        aspect_toggle_pending <= 1'b1;
+      end
+      if (vblank && aspect_toggle_pending) begin
+        aspect_4_3 <= soc_mmio_reg[0];
+        aspect_toggle_pending <= 1'b0;
+      end
+    end
+  end
 
   wire [11:0] mem_addr;
   wire [7:0] mem_read;
@@ -645,8 +653,8 @@ module chip8_soc_hdmi_top (
   assign O_led = led_key | soc_mmio_reg[4:0] | {4'b0000, soc_trap};
 
   reg [31:0] run_cnt;
-  always @(posedge I_clk or negedge I_rst_n) begin
-    if(!I_rst_n)
+  always @(posedge I_clk or negedge hdmi4_rst_n) begin
+    if(!hdmi4_rst_n)
       run_cnt <= 32'd0;
     else if(run_cnt >= 32'd27_000_000)
       run_cnt <= 32'd0;

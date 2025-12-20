@@ -11,6 +11,7 @@ static inline uint32_t mmio_read(uint32_t addr) {
 // SoC MMIO map (see soc/picorv32_soc.v).
 static const uint32_t kMmioReg = 0x60000000u;     // debug register (printed by the sim)
 static const uint32_t kUiClear = 0x60000004u;     // write: start clear, read bit0: busy
+static const uint32_t kButtons = 0x60000008u;     // read: button events (auto-clears)
 static const uint32_t kUiTileBase = 0x61000000u;  // tile RAM: 0x6100_0000 + idx*4
 
 static const uint32_t kUiCols = 80u;
@@ -37,25 +38,103 @@ static void ui_write_str(uint32_t col, uint32_t row, const char* s, uint8_t attr
   }
 }
 
+static void ui_fill_row(uint32_t row, uint8_t attr) {
+  for (uint32_t col = 0; col < kUiCols; ++col) {
+    ui_put_cell(col, row, (uint8_t)' ', attr);
+  }
+}
+
+static void delay_cycles(uint32_t cycles) {
+  for (volatile uint32_t i = 0; i < cycles; ++i) {
+    // delay
+  }
+}
+
+static inline uint32_t read_button_events(void) {
+  // buttons[0] = S1 (select), buttons[1] = S2 (next)
+  // The SoC clears latched events when this register is read.
+  return mmio_read(kButtons) & 0x3u;
+}
+
+static void draw_rom_row(uint32_t row, const char* name, uint8_t cursor, uint8_t selected) {
+  uint8_t attr = cursor ? 1u : 0u;
+  ui_fill_row(row, attr);
+  ui_put_cell(1, row, selected ? (uint8_t)'*' : (uint8_t)' ', attr);
+  ui_put_cell(2, row, cursor ? (uint8_t)'>' : (uint8_t)' ', attr);
+  ui_write_str(4, row, name, attr);
+}
+
+static void draw_aspect_row(uint32_t row, uint8_t cursor, uint8_t aspect_4_3) {
+  uint8_t attr = cursor ? 1u : 0u;
+  ui_fill_row(row, attr);
+  ui_write_str(2, row, "ASPECT:", attr);
+  ui_write_str(10, row, aspect_4_3 ? "4:3" : "SQUARE", attr);
+}
+
+static void draw_reset_row(uint32_t row, uint8_t cursor) {
+  uint8_t attr = cursor ? 1u : 0u;
+  ui_fill_row(row, attr);
+  ui_write_str(2, row, "RESET CHIP-8", attr);
+}
+
+static void draw_menu(uint32_t cursor, uint32_t selected_rom, uint8_t aspect_4_3) {
+  static const char* kRom0 = "HEART_MONITOR.CH8";
+  static const char* kRom1 = "1-CHIP8-LOGO.CH8";
+  static const char* kRom2 = "5-QUIRKS.CH8";
+
+  ui_write_str(2, 2, "FPGA CHIP-8", 0);
+  ui_write_str(2, 4, "ROM SELECT", 0);
+
+  draw_rom_row(6, kRom0, cursor == 0, selected_rom == 0);
+  draw_rom_row(7, kRom1, cursor == 1, selected_rom == 1);
+  draw_rom_row(8, kRom2, cursor == 2, selected_rom == 2);
+
+  draw_aspect_row(10, cursor == 3, aspect_4_3);
+  draw_reset_row(11, cursor == 4);
+
+  ui_fill_row(42, 0);
+  ui_write_str(2, 42, "S1: SELECT   S2: NEXT", 0);
+}
+
 int main(void) {
   // Draw a simple text UI (full-screen tilemap rendered by the FPGA).
   ui_clear();
 
-  ui_write_str(2, 2, "FPGA CHIP-8", 0);
-  ui_write_str(2, 4, "ROM SELECT", 1);  // highlighted
+  uint32_t cursor = 0;
+  uint32_t selected_rom = 0;
+  uint8_t aspect_4_3 = 0;
 
-  ui_write_str(2, 6, "> HEART_MONITOR.CH8", 0);
-  ui_write_str(2, 7, "  1-CHIP8-LOGO.CH8", 0);
-  ui_write_str(2, 8, "  5-QUIRKS.CH8", 0);
-
-  ui_write_str(2, 42, "S1: NEXT   S2: SELECT", 0);
-
-  // Tiny “alive” signal for the simulator's log.
-  mmio_write(kMmioReg, (uint32_t)'H');
+  draw_menu(cursor, selected_rom, aspect_4_3);
 
   while (1) {
-    for (volatile uint32_t i = 0; i < 50000; ++i) {
-      // delay
+    uint32_t events = read_button_events();
+    if (events & 0x2u) {  // S2: NEXT
+      cursor = (cursor + 1u) % 5u;
+      draw_menu(cursor, selected_rom, aspect_4_3);
+      delay_cycles(200000);
     }
+
+    if (events & 0x1u) {  // S1: SELECT
+      if (cursor <= 2u) {
+        selected_rom = cursor;
+      } else if (cursor == 3u) {
+        aspect_4_3 ^= 1u;
+      } else {
+        // Trigger a soft reset of the CHIP-8 core (edge-detected in hardware).
+        mmio_write(kMmioReg, 0x2u);
+        delay_cycles(10000);
+        mmio_write(kMmioReg, 0x0u);
+      }
+
+      // Keep low bits of mmio_reg for simple LED/debug visibility:
+      // - bit0: aspect (4:3)
+      // - bits[4:2]: selected ROM index
+      mmio_write(kMmioReg, ((uint32_t)aspect_4_3 & 1u) | ((selected_rom & 7u) << 2));
+
+      draw_menu(cursor, selected_rom, aspect_4_3);
+      delay_cycles(200000);
+    }
+
+    delay_cycles(20000);
   }
 }
