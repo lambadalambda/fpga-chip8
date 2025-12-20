@@ -357,3 +357,50 @@ without affecting the existing cocotb flow.
 - Apicula build: synthesis starts and runs, but full route can be very slow with the extra SoC logic.
 - Gowin build: `gw_sh` crashed in this environment with a macOS Pasteboard-related error; this looks
   like an execution-environment issue rather than a Tcl/project issue.
+
+## UI Tilemap: FF Inference vs Block RAM (Gowin)
+
+## Symptom
+
+While building `make nano20k_soc`, GowinSynthesis failed with something like:
+
+- `ERROR (IF0008): The number(65536) of DFF used to infer "ui_cells" exceeds the resource limit(15750)`
+
+In other words: the UI tilemap RAM (`ui_cells`) was being implemented as **flip-flops** instead of
+block RAM, and it was far too large for the device’s FF budget.
+
+## Expected behavior
+
+The UI tilemap is only ~3600 cells × 16 bits ≈ 57.6 kbits, so it should fit comfortably in the
+Nano20K’s block RAMs. It should **not** consume tens of thousands of DFFs.
+
+## Likely root cause
+
+Synthesis will only infer block RAM when it recognizes a RAM-friendly access pattern.
+
+Our first UI tilemap implementation accidentally nudged the tool toward a “register array” inference:
+
+- The array depth (3600) effectively rounds up to the next power of two (4096), hence the 4096×16 =
+  65536-bit DFF count in the error.
+- The SoC also supported CPU reads and per-byte updates (two separate byte-lane writes), which can
+  prevent “simple dual-port RAM” inference in some synthesis tools.
+
+## Fix
+
+Changes were made in `soc/picorv32_soc.v`:
+
+- Use a **power-of-two backing store** for the tilemap (`UI_DEPTH = 4096`).
+- Add an explicit BRAM hint: `(* ram_style = "block" *)` on `ui_cells`.
+- Make tile writes a **single 16-bit write** (`ui_cells[idx] <= mem_wdata[15:0]`) instead of two
+  byte-lane writes.
+- Stop exposing CPU readback of `ui_cells` via MMIO (tile reads now return 0), so the tilemap looks
+  like a clean “video read port + CPU write port” RAM to the synthesizer.
+- Keep a strict single-writer behavior (ignore tile writes while the clear engine is active) so the
+  write port stays simple.
+
+## Verification
+
+- `make test` still passes.
+- `make sim` / Verilator build still works (simulation still sees `ui_cells` for SDL rendering).
+- `make nano20k_soc` should no longer fail with `IF0008` and should infer the tilemap using block RAM
+  instead of DFFs.
