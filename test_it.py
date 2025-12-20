@@ -1115,3 +1115,29 @@ async def test_00fc_scroll_left_4(dut):
 
     # Pixel should move from x=4 -> x=0 (bit 59 -> bit 63).
     assert int(dut.u_display.rows[0].value) == (1 << 63)
+
+
+@cocotb.test()
+async def test_fx75_and_fx85_flags_roundtrip(dut):
+    ram = dut.u_mem.ram
+
+    # Fx75: saveflags Vx  (SCHIP) - save V0..Vx to flags
+    # Fx85: loadflags Vx  (SCHIP) - load V0..Vx from flags
+    write_opcode(ram, 0x200, 0xF275)  # save V0..V2
+    write_opcode(ram, 0x202, 0x6000)  # V0 = 0 (clobber)
+    write_opcode(ram, 0x204, 0x6100)  # V1 = 0 (clobber)
+    write_opcode(ram, 0x206, 0x6200)  # V2 = 0 (clobber)
+    write_opcode(ram, 0x208, 0xF285)  # load V0..V2
+    write_opcode(ram, 0x20A, 0x6301)  # marker
+
+    await reset_and_start(dut)
+    dut.u_cpu.V[0].value = 0x12
+    dut.u_cpu.V[1].value = 0x34
+    dut.u_cpu.V[2].value = 0x56
+
+    await run_until_pc(dut, 0x20C)
+
+    assert int(dut.u_cpu.V[0].value) == 0x12
+    assert int(dut.u_cpu.V[1].value) == 0x34
+    assert int(dut.u_cpu.V[2].value) == 0x56
+    assert int(dut.u_cpu.V[3].value) == 0x01

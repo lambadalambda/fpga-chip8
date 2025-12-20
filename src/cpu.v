@@ -65,6 +65,7 @@ module cpu (
   reg [7:0] rng; // deterministic pseudo-random generator state (for Cxnn)
   reg [11:0] stack [0:15] /* verilator public_flat_rw */;
   reg [3:0] SP;
+  reg [7:0] flags [0:7] /* verilator public_flat_rw */;  // SCHIP RPL flags (V0..V7)
 
   // Draw bookkeeping
   reg [5:0] draw_x;
@@ -205,6 +206,11 @@ module cpu (
   reg [3:0]  stack_waddr;
   reg [11:0] stack_wdata;
 
+  // Fx75/Fx85 (SCHIP flags) control.
+  reg        flags_store;
+  reg        flags_load;
+  reg [2:0]  flags_limit;
+
   // ------------------------------------------------------------
   // Combinational block ("always @*"):
   //
@@ -343,6 +349,10 @@ module cpu (
     stack_we = 1'b0;
     stack_waddr = 4'd0;
     stack_wdata = 12'd0;
+
+    flags_store = 1'b0;
+    flags_load = 1'b0;
+    flags_limit = 3'd0;
 
     case (state)
       // ----------------------------
@@ -701,6 +711,14 @@ module cpu (
               mem_addr_next = I;
               state_next = ST_LOAD_WAIT;
               advance_pc = 1'b0;
+            end else if (kk == 8'h75) begin
+              // Fx75: Store V0..Vx in flags (Super-CHIP).
+              flags_store = 1'b1;
+              flags_limit = x[3] ? 3'd7 : x[2:0];
+            end else if (kk == 8'h85) begin
+              // Fx85: Load V0..Vx from flags (Super-CHIP).
+              flags_load = 1'b1;
+              flags_limit = x[3] ? 3'd7 : x[2:0];
             end
           end
 
@@ -926,6 +944,9 @@ module cpu (
         V[ri] <= 8'd0;
         stack[ri] <= 12'd0;
       end
+      for (ri = 0; ri < 8; ri = ri + 1) begin
+        flags[ri] <= 8'd0;
+      end
     end else begin
       // Commit scalar registers.
       state <= state_next;
@@ -987,6 +1008,21 @@ module cpu (
       end
       if (v_we_b) begin
         V[v_waddr_b] <= v_wdata_b;
+      end
+
+      if (flags_store) begin
+        for (ri = 0; ri < 8; ri = ri + 1) begin
+          if (ri <= flags_limit) begin
+            flags[ri] <= V[ri];
+          end
+        end
+      end
+      if (flags_load) begin
+        for (ri = 0; ri < 8; ri = ri + 1) begin
+          if (ri <= flags_limit) begin
+            V[ri] <= flags[ri];
+          end
+        end
       end
     end
   end
