@@ -10,7 +10,7 @@ ELF       := $(BUILD_DIR)/$(TARGET).elf
 BIN       := $(BUILD_DIR)/$(TARGET).bin
 MAP       := $(BUILD_DIR)/$(TARGET).map
 
-SRCS := src/start.S src/main.c
+SRCS := src/start.S src/main.c src/sd_card.c
 OBJS := $(patsubst src/%.S,$(BUILD_DIR)/%.o,$(filter %.S,$(SRCS))) \
         $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(filter %.c,$(SRCS)))
 

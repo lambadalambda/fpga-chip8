@@ -1,5 +1,7 @@
 #include <stdint.h>
 
+#include "sd_card.h"
+
 static inline void mmio_write(uint32_t addr, uint32_t value) {
   *(volatile uint32_t*)addr = value;
 }
@@ -13,6 +15,8 @@ static const uint32_t kMmioReg = 0x60000000u;     // debug register (printed by 
 static const uint32_t kUiClear = 0x60000004u;     // write: start clear, read bit0: busy
 static const uint32_t kButtons = 0x60000008u;     // read: button events (auto-clears)
 static const uint32_t kUiTileBase = 0x61000000u;  // tile RAM: 0x6100_0000 + idx*4
+
+static uint32_t g_mmio_ctrl;
 
 static const uint32_t kUiCols = 80u;
 
@@ -77,7 +81,13 @@ static void draw_reset_row(uint32_t row, uint8_t cursor) {
   ui_write_str(2, row, "RESET CHIP-8", attr);
 }
 
-static void draw_menu(uint32_t cursor, uint32_t selected_rom, uint8_t aspect_4_3) {
+static void draw_sd_row(uint32_t row, uint8_t sd_ok) {
+  ui_fill_row(row, 0);
+  ui_write_str(2, row, "SD:", 0);
+  ui_write_str(6, row, sd_ok ? "OK" : "FAIL", 0);
+}
+
+static void draw_menu(uint32_t cursor, uint32_t selected_rom, uint8_t aspect_4_3, uint8_t sd_ok) {
   static const char* kRom0 = "HEART_MONITOR.CH8";
   static const char* kRom1 = "1-CHIP8-LOGO.CH8";
   static const char* kRom2 = "5-QUIRKS.CH8";
@@ -91,9 +101,28 @@ static void draw_menu(uint32_t cursor, uint32_t selected_rom, uint8_t aspect_4_3
 
   draw_aspect_row(10, cursor == 3, aspect_4_3);
   draw_reset_row(11, cursor == 4);
+  draw_sd_row(13, sd_ok);
 
   ui_fill_row(42, 0);
   ui_write_str(2, 42, "S1: SELECT   S2: NEXT", 0);
+}
+
+static void chip8_set_control_bits(uint8_t aspect_4_3, uint8_t selected_rom, uint8_t run) {
+  // mmio_reg is also used to drive LEDs on the Nano20K top:
+  // - bit0: aspect (4:3)
+  // - bit1: CHIP-8 reset request (pulse, edge-detected in hardware)
+  // - bit2: CHIP-8 run enable (hold high once ROM is loaded)
+  // - bits[4:3]: selected ROM index (debug/visibility)
+  g_mmio_ctrl = ((uint32_t)aspect_4_3 & 1u) | (((uint32_t)selected_rom & 3u) << 3) | (((uint32_t)run & 1u) << 2);
+  mmio_write(kMmioReg, g_mmio_ctrl);
+}
+
+static void chip8_pulse_reset(void) {
+  g_mmio_ctrl |= (1u << 1);
+  mmio_write(kMmioReg, g_mmio_ctrl);
+  delay_cycles(10000);
+  g_mmio_ctrl &= ~(1u << 1);
+  mmio_write(kMmioReg, g_mmio_ctrl);
 }
 
 int main(void) {
@@ -103,14 +132,21 @@ int main(void) {
   uint32_t cursor = 0;
   uint32_t selected_rom = 0;
   uint8_t aspect_4_3 = 0;
+  uint8_t sd_ok = 0;
 
-  draw_menu(cursor, selected_rom, aspect_4_3);
+  // Keep CHIP-8 held in reset until we've loaded a ROM (future: from SD).
+  chip8_set_control_bits(aspect_4_3, selected_rom, /*run=*/0);
+
+  ui_write_str(2, 13, "SD: INIT...", 0);
+  sd_ok = (uint8_t)sd_card_init();
+
+  draw_menu(cursor, selected_rom, aspect_4_3, sd_ok);
 
   while (1) {
     uint32_t events = read_button_events();
     if (events & 0x2u) {  // S2: NEXT
       cursor = (cursor + 1u) % 5u;
-      draw_menu(cursor, selected_rom, aspect_4_3);
+      draw_menu(cursor, selected_rom, aspect_4_3, sd_ok);
       delay_cycles(200000);
     }
 
@@ -120,18 +156,12 @@ int main(void) {
       } else if (cursor == 3u) {
         aspect_4_3 ^= 1u;
       } else {
-        // Trigger a soft reset of the CHIP-8 core (edge-detected in hardware).
-        mmio_write(kMmioReg, 0x2u);
-        delay_cycles(10000);
-        mmio_write(kMmioReg, 0x0u);
+        chip8_pulse_reset();
       }
 
-      // Keep low bits of mmio_reg for simple LED/debug visibility:
-      // - bit0: aspect (4:3)
-      // - bits[4:2]: selected ROM index
-      mmio_write(kMmioReg, ((uint32_t)aspect_4_3 & 1u) | ((selected_rom & 7u) << 2));
+      chip8_set_control_bits(aspect_4_3, selected_rom, /*run=*/0);
 
-      draw_menu(cursor, selected_rom, aspect_4_3);
+      draw_menu(cursor, selected_rom, aspect_4_3, sd_ok);
       delay_cycles(200000);
     }
 
