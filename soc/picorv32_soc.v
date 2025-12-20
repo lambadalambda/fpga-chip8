@@ -95,9 +95,12 @@ module picorv32_soc #(
   localparam integer UI_COLS = 80;
   localparam integer UI_ROWS = 45;
   localparam integer UI_CELLS = UI_COLS * UI_ROWS;  // 3600
+  // Use a power-of-two backing store so synthesis can map this to block RAM.
+  localparam integer UI_DEPTH = 4096;
   localparam [11:0] UI_LAST = UI_CELLS[11:0] - 12'd1;
   localparam [15:0] UI_BLANK = {8'h00, 8'h20};  // attr=0, ch=' '
-  reg [15:0] ui_cells [0:UI_CELLS-1] /* verilator public_flat_rw */;
+  (* ram_style = "block" *)
+  reg [15:0] ui_cells [0:UI_DEPTH-1] /* verilator public_flat_rw */;
   reg ui_clear_active;
   reg [11:0] ui_clear_idx;
 
@@ -108,7 +111,7 @@ module picorv32_soc #(
     for (i = 0; i < MEM_WORDS; i = i + 1) begin
       memory[i] = 32'h0000_0000;
     end
-    for (i = 0; i < UI_CELLS; i = i + 1) begin
+    for (i = 0; i < UI_DEPTH; i = i + 1) begin
       ui_cells[i] = UI_BLANK;
     end
 `endif
@@ -189,9 +192,13 @@ module picorv32_soc #(
         // UI tilemap: 0x6100_0000 + idx*4, low 16 bits hold {attr,ch}.
         else if ((mem_addr >= kUiTileBase) && (mem_addr < (kUiTileBase + (UI_CELLS * 4)))) begin
           mem_ready <= 1'b1;
-          mem_rdata <= {16'h0000, ui_cells[ui_tile_index]};
-          if (mem_wstrb[0]) ui_cells[ui_tile_index][7:0] <= mem_wdata[7:0];
-          if (mem_wstrb[1]) ui_cells[ui_tile_index][15:8] <= mem_wdata[15:8];
+          mem_rdata <= 32'h0000_0000;
+          // Software writes a full 32-bit word (store word), so we can treat this
+          // as a single 16-bit write. Also: ignore writes while a clear is in
+          // progress to keep this as a single-write-port RAM for BRAM inference.
+          if (!ui_clear_active && (mem_wstrb != 4'b0000)) begin
+            ui_cells[ui_tile_index] <= mem_wdata[15:0];
+          end
         end
         // Everything else: read as 0, ack immediately.
         else begin
