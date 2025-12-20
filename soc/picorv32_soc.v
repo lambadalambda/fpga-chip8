@@ -278,13 +278,24 @@ module picorv32_soc #(
           mem_rdata <= 32'h0000_0000;
           if (mem_wstrb != 4'b0000) begin
             chip8_mem_we <= 1'b1;
-            // Base is 0x...000 and the window is 4 KiB, so the offset is just
-            // the low 12 bits of the address.
-            chip8_mem_addr <= mem_addr[11:0];
-            if (mem_wstrb[0]) chip8_mem_write <= mem_wdata[ 7: 0];
-            else if (mem_wstrb[1]) chip8_mem_write <= mem_wdata[15: 8];
-            else if (mem_wstrb[2]) chip8_mem_write <= mem_wdata[23:16];
-            else chip8_mem_write <= mem_wdata[31:24];
+            // PicoRV32's external bus is word-addressed. For sub-word stores it
+            // keeps mem_addr[1:0]=0 and uses mem_wstrb to select the byte lane.
+            // Reconstruct the intended byte address as:
+            //   byte_addr = mem_addr + lane_offset
+            // where lane_offset is 0..3 depending on which mem_wstrb bit is set.
+            if (mem_wstrb[0]) begin
+              chip8_mem_addr <= mem_addr[11:0] + 12'd0;
+              chip8_mem_write <= mem_wdata[ 7: 0];
+            end else if (mem_wstrb[1]) begin
+              chip8_mem_addr <= mem_addr[11:0] + 12'd1;
+              chip8_mem_write <= mem_wdata[15: 8];
+            end else if (mem_wstrb[2]) begin
+              chip8_mem_addr <= mem_addr[11:0] + 12'd2;
+              chip8_mem_write <= mem_wdata[23:16];
+            end else begin
+              chip8_mem_addr <= mem_addr[11:0] + 12'd3;
+              chip8_mem_write <= mem_wdata[31:24];
+            end
           end
         end
         // Buttons: read latched edge events (auto-clears on read).
