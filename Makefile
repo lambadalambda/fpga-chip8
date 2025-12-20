@@ -116,7 +116,7 @@ nano20k_soc: $(NANO20K_SOC_FS)
 
 $(NANO20K_SOC_FS): nano20k/build_soc.tcl nano20k/src/chip8_soc_hdmi_top.v \
 	src/cpu.v src/display.v src/memory.v soc/picorv32_soc.v soc/ui_tile_ram.v soc/ui_font8x8.v picorv32/picorv32.v $(SOC_FW_INIT) \
-	hdmi_example/src/hdmi.cst nano20k/src/soc_sd.cst hdmi_example/src/nano_20k_video.sdc \
+	nano20k/src/chip8_soc_hdmi.cst hdmi_example/src/nano_20k_video.sdc \
 	nano20k/src/tmds_channel.v nano20k/src/dvi_tx_open.v hdmi_example/src/gowin_rpll/TMDS_rPLL.v \
 	hdmi_example/src/testpattern.v hdmi_example/src/key_led_ctrl.v
 	@[ -x "$(GOWIN_SH)" ] || (echo "gw_sh not found at $(GOWIN_SH)"; exit 1)
