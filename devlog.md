@@ -497,3 +497,64 @@ Changes were made in `soc/picorv32_soc.v`:
 - `make sim` / Verilator build still works (simulation still sees `ui_cells` for SDL rendering).
 - `make nano20k_soc` should no longer fail with `IF0008` and should infer the tilemap using block RAM
   instead of DFFs.
+
+## Display: Why the FPGA “ran out of LUTs” (and why it wasn’t firmware)
+
+## Symptom
+
+Building the Tang Nano 20K SoC bitstream with Gowin (`make nano20k_soc`) started failing in
+GowinSynthesis with:
+
+- `ERROR (RP0006) : The number(28x,xxx LUTs ...) exceeds the resource limit(20736)`
+
+This looked at first like “we embedded too much firmware into the FPGA” (a reasonable suspicion),
+because the firmware image *is* included into the design as a RAM init file.
+
+## What I expected
+
+The design should be well under ~20k LUTs. CHIP‑8 itself is small, PicoRV32 is moderate, and the
+big storage blocks (CHIP‑8 RAM, SoC RAM, UI tilemap) should map to block RAM.
+
+## What was actually happening
+
+The culprit was the **CHIP‑8 display RTL**, not the firmware image.
+
+I made a tiny “display-only” synthesis harness that instantiates just `chip8_display` and exposes
+its inputs as top-level ports so synthesis can’t optimize anything away. That harness *by itself*
+hit the same LUT explosion.
+
+## Likely root cause
+
+In the original `src/display.v`, screen clear and Super‑CHIP scroll were written in a very
+software-like style:
+
+- `for` loops iterating over **all rows** (32 or 64) inside a single clocked `always @(posedge clk)`
+- variable shifts (scroll by N) and “move rows down by N” written as whole-frame operations
+
+In synthesis, those loops are *not* “run over time” — they are **unrolled into parallel hardware**
+that must complete in one clock tick.
+
+The worst offender was Super‑CHIP scrolling (especially scroll-down by N): it effectively needs to
+select among many source rows per destination row, and that can become a huge mux network if you try
+to do it for the whole framebuffer in one cycle.
+
+## Fix
+
+The fix was to make the display operations FPGA‑friendly:
+
+- `chip8_display` now performs **clear + scroll as multi-cycle operations**:
+  - it updates **one row per cycle**
+  - it exposes a `busy` signal while the operation is in progress
+- The CPU now treats `CLS` and the scroll opcodes as multi-cycle:
+  - it stalls instruction fetch until it sees `disp_busy` asserted and then deasserted
+  - this “seen busy at least once” detail matters because `disp_clear`/`disp_scroll_we` are
+    registered outputs, so the display asserts `busy` one cycle later
+- Cocotb tests were updated to:
+  - wait for the post-reset clear to finish in `reset_and_start`
+  - avoid “tick N cycles” tests that ran before the reset clear finished (switched to `run_until_pc`)
+
+## Verification
+
+- `make test` passes (Verilator + cocotb).
+- `make nano20k_soc` succeeds again and generates a bitstream.
+- The display-only synthesis harness dropped from ~280k LUTs to ~2.6k LUTs.

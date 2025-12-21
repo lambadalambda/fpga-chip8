@@ -169,6 +169,7 @@ module chip8_hdmi_top (
   wire [5:0] disp_draw_y;
   wire [7:0] disp_draw_byte;
   wire disp_draw_collision;
+  wire disp_busy;
   wire disp_hires;
 
   wire key_wait;
@@ -192,6 +193,7 @@ module chip8_hdmi_top (
     .disp_draw_y(disp_draw_y),
     .disp_draw_byte(disp_draw_byte),
     .disp_draw_collision(disp_draw_collision),
+    .disp_busy(disp_busy),
     .disp_hires(disp_hires),
     .key_wait(key_wait),
     .key_wait_reg(key_wait_reg)
@@ -282,6 +284,7 @@ module chip8_hdmi_top (
     .draw_y(disp_draw_y),
     .draw_byte(disp_draw_byte),
     .draw_collision(disp_draw_collision),
+    .busy(disp_busy),
     .read_x(chip_x),
     .read_y(chip_y),
     .read_pixel(disp_pixel_on)

@@ -15,6 +15,7 @@ module chip8_display(
   input [5:0] draw_y,
   input [7:0] draw_byte,
   output reg draw_collision,
+  output reg busy,
 
   // Read a single pixel for video output.
   input [6:0] read_x,
@@ -25,61 +26,156 @@ module chip8_display(
   reg [63:0] rows [0:31] /* verilator public_flat_rw */;
   reg [127:0] hi_rows [0:63] /* verilator public_flat_rw */;
 
-  integer i;
-  integer r;
-  integer shift;
+  // ------------------------------------------------------------
+  // Display state machine (FPGA-friendly)
+  //
+  // The original "naive" implementation used `for` loops to clear/scroll the
+  // entire framebuffer in *one* clock tick. Software-style loops in a clocked
+  // always block get *unrolled* by synthesis, which can explode into enormous
+  // amounts of hardware (e.g., 64 independent 128-bit barrel shifters for SCHIP
+  // scrolling).
+  //
+  // To keep the design small on the Tang Nano 20K, we make clear/scroll
+  // multi-cycle operations and update *one row per clock* while `busy=1`.
+  //
+  // The CPU stalls on `busy` for CLS and scroll opcodes.
+  localparam [2:0] OP_NONE        = 3'd0;
+  localparam [2:0] OP_CLEAR       = 3'd1;
+  localparam [2:0] OP_SCROLL_DOWN = 3'd2;
+  localparam [2:0] OP_SCROLL_LEFT = 3'd3;
+  localparam [2:0] OP_SCROLL_RIGHT= 3'd4;
+
+  reg [2:0] op;
+  reg [6:0] op_row;
+  reg [3:0] op_n;
+  reg op_hires;
+  reg clear_phase_hires;
+
   always @(posedge clk) begin
-    if(clear) begin
-      for(i = 0; i < 32; i = i + 1) begin
-        rows[i] <= 64'd0;
-      end
-      for(i = 0; i < 64; i = i + 1) begin
-        hi_rows[i] <= 128'd0;
-      end
-      draw_collision <= 0;
-    end else if(scroll_we) begin
-      draw_collision <= 0;
-      shift = {28'd0, scroll_n};
-      if (shift > 0) begin
-        if (hires) begin
-          if (scroll_dir == 2'd0) begin
-            // Scroll down by N rows: move content downward, clear new rows at top.
-            for (r = 63; r >= 0; r = r - 1) begin
-              if (r >= shift) hi_rows[r] <= hi_rows[r - shift];
-              else hi_rows[r] <= 128'd0;
+    // Default: no collision unless we explicitly draw this cycle.
+    draw_collision <= 1'b0;
+
+    if (busy) begin
+      case (op)
+        OP_CLEAR: begin
+          // Clear both buffers (lores + hires) so mode switches (00FE/00FF)
+          // can't accidentally leave stale pixels behind.
+          if (!clear_phase_hires) begin
+            rows[op_row[4:0]] <= 64'd0;
+            if (op_row == 7'd31) begin
+              clear_phase_hires <= 1'b1;
+              op_row <= 7'd0;
+            end else begin
+              op_row <= op_row + 7'd1;
             end
-          end else if (scroll_dir == 2'd1) begin
-            // Scroll left by N pixels.
-            for (r = 0; r < 64; r = r + 1) begin
-              hi_rows[r] <= hi_rows[r] << shift;
-            end
-          end else if (scroll_dir == 2'd2) begin
-            // Scroll right by N pixels.
-            for (r = 0; r < 64; r = r + 1) begin
-              hi_rows[r] <= hi_rows[r] >> shift;
-            end
-          end
-        end else begin
-          if (scroll_dir == 2'd0) begin
-            // Scroll down by N rows: move content downward, clear new rows at top.
-            for (r = 31; r >= 0; r = r - 1) begin
-              if (r >= shift) rows[r] <= rows[r - shift];
-              else rows[r] <= 64'd0;
-            end
-          end else if (scroll_dir == 2'd1) begin
-            // Scroll left by N pixels.
-            for (r = 0; r < 32; r = r + 1) begin
-              rows[r] <= rows[r] << shift;
-            end
-          end else if (scroll_dir == 2'd2) begin
-            // Scroll right by N pixels.
-            for (r = 0; r < 32; r = r + 1) begin
-              rows[r] <= rows[r] >> shift;
+          end else begin
+            hi_rows[op_row[5:0]] <= 128'd0;
+            if (op_row == 7'd63) begin
+              busy <= 1'b0;
+              op <= OP_NONE;
+              clear_phase_hires <= 1'b0;
+            end else begin
+              op_row <= op_row + 7'd1;
             end
           end
         end
+
+        OP_SCROLL_LEFT: begin
+          // Super-CHIP scroll-left/right are fixed at 4 pixels (00FC/00FB).
+          if (op_hires) begin
+            hi_rows[op_row[5:0]] <= hi_rows[op_row[5:0]] << 4;
+          end else begin
+            rows[op_row[4:0]] <= rows[op_row[4:0]] << 4;
+          end
+
+          if (op_row == (op_hires ? 7'd63 : 7'd31)) begin
+            busy <= 1'b0;
+            op <= OP_NONE;
+          end else begin
+            op_row <= op_row + 7'd1;
+          end
+        end
+
+        OP_SCROLL_RIGHT: begin
+          if (op_hires) begin
+            hi_rows[op_row[5:0]] <= hi_rows[op_row[5:0]] >> 4;
+          end else begin
+            rows[op_row[4:0]] <= rows[op_row[4:0]] >> 4;
+          end
+
+          if (op_row == (op_hires ? 7'd63 : 7'd31)) begin
+            busy <= 1'b0;
+            op <= OP_NONE;
+          end else begin
+            op_row <= op_row + 7'd1;
+          end
+        end
+
+        OP_SCROLL_DOWN: begin
+          // 00Cn: scroll down by N rows (N=0..15). N=0 is a no-op.
+          if (op_n == 4'd0) begin
+            busy <= 1'b0;
+            op <= OP_NONE;
+          end else if (op_hires) begin
+            if (op_row[5:0] >= {2'b00, op_n}) begin
+              hi_rows[op_row[5:0]] <= hi_rows[op_row[5:0] - {2'b00, op_n}];
+            end else begin
+              hi_rows[op_row[5:0]] <= 128'd0;
+            end
+
+            if (op_row == 7'd0) begin
+              busy <= 1'b0;
+              op <= OP_NONE;
+            end else begin
+              op_row <= op_row - 7'd1;
+            end
+          end else begin
+            if (op_row[4:0] >= {1'b0, op_n}) begin
+              rows[op_row[4:0]] <= rows[op_row[4:0] - {1'b0, op_n}];
+            end else begin
+              rows[op_row[4:0]] <= 64'd0;
+            end
+
+            if (op_row == 7'd0) begin
+              busy <= 1'b0;
+              op <= OP_NONE;
+            end else begin
+              op_row <= op_row - 7'd1;
+            end
+          end
+        end
+
+        default: begin
+          busy <= 1'b0;
+          op <= OP_NONE;
+        end
+      endcase
+    end else if (clear) begin
+      // Start a multi-cycle clear.
+      busy <= 1'b1;
+      op <= OP_CLEAR;
+      op_row <= 7'd0;
+      clear_phase_hires <= 1'b0;
+    end else if (scroll_we) begin
+      // Start a multi-cycle scroll.
+      op_hires <= hires;
+      op_n <= scroll_n;
+      busy <= 1'b1;
+
+      if (scroll_dir == 2'd0) begin
+        op <= OP_SCROLL_DOWN;
+        op_row <= hires ? 7'd63 : 7'd31;
+      end else if (scroll_dir == 2'd1) begin
+        op <= OP_SCROLL_LEFT;
+        op_row <= 7'd0;
+      end else if (scroll_dir == 2'd2) begin
+        op <= OP_SCROLL_RIGHT;
+        op_row <= 7'd0;
+      end else begin
+        busy <= 1'b0;
+        op <= OP_NONE;
       end
-    end else if(draw_we) begin
+    end else if (draw_we) begin
       reg collision_next;
       integer b;
 
@@ -129,8 +225,6 @@ module chip8_display(
         rows[draw_y[4:0]] <= new_row;
       end
       draw_collision <= collision_next;
-    end else begin
-      draw_collision <= 0;
     end
   end
 

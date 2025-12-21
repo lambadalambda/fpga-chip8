@@ -16,6 +16,7 @@ module cpu (
   output reg [5:0] disp_draw_y,
   output reg [7:0] disp_draw_byte,
   input wire disp_draw_collision,
+  input wire disp_busy,
   output reg disp_hires,
   output reg key_wait,
   output reg [3:0] key_wait_reg
@@ -78,6 +79,10 @@ module cpu (
   reg [11:0] draw_base;
   reg draw_collision;
   reg [11:0] pc_after;
+  // CLS / scroll are multi-cycle in the display module; when set we pause
+  // instruction fetch until `disp_busy` goes low, then continue at pc_after.
+  reg disp_wait_active;
+  reg disp_wait_seen_busy;
 
   // Fx55 (store V0..Vx) bookkeeping.
   reg [11:0] store_base;
@@ -170,6 +175,8 @@ module cpu (
   reg [11:0] draw_base_next;
   reg         draw_collision_next;
   reg [11:0] pc_after_next;
+  reg         disp_wait_active_next;
+  reg         disp_wait_seen_busy_next;
 
   reg [11:0] store_base_next;
   reg [4:0]  store_x_next;
@@ -317,6 +324,8 @@ module cpu (
     draw_base_next = draw_base;
     draw_collision_next = draw_collision;
     pc_after_next = pc_after;
+    disp_wait_active_next = disp_wait_active;
+    disp_wait_seen_busy_next = disp_wait_seen_busy;
 
     store_base_next = store_base;
     store_x_next = store_x;
@@ -394,38 +403,81 @@ module cpu (
       // ----------------------------
       // Decode/execute one opcode.
       ST_EXEC: begin
-        case (op)
-          4'h0: begin
-            if (instr == 16'h00E0) begin
-              // 00E0: CLS (clear screen).
-              disp_clear_next = 1'b1;
-            end else if (instr[15:4] == 12'h00C) begin
-              // 00Cn: SCD nibble (Super-CHIP). Scroll down by N rows.
-              disp_scroll_we_next = 1'b1;
-              disp_scroll_dir_next = 2'd0;  // down
-              disp_scroll_n_next = instr[3:0];
-            end else if (instr == 16'h00FB) begin
-              // 00FB: SCR (Super-CHIP). Scroll right by 4 pixels.
-              disp_scroll_we_next = 1'b1;
-              disp_scroll_dir_next = 2'd2;  // right
-              disp_scroll_n_next = 4'd4;
-            end else if (instr == 16'h00FC) begin
-              // 00FC: SCL (Super-CHIP). Scroll left by 4 pixels.
-              disp_scroll_we_next = 1'b1;
-              disp_scroll_dir_next = 2'd1;  // left
-              disp_scroll_n_next = 4'd4;
-            end else if (instr == 16'h00FE) begin
-              // 00FE: LORES (Super-CHIP). Switch to 64x32 mode and clear screen.
-              disp_hires_next = 1'b0;
-              disp_clear_next = 1'b1;
-            end else if (instr == 16'h00FF) begin
-              // 00FF: HIRES (Super-CHIP). Switch to 128x64 mode and clear screen.
-              disp_hires_next = 1'b1;
-              disp_clear_next = 1'b1;
-            end else if (instr == 16'h00EE) begin
-              // 00EE: RET (return from subroutine).
-              if (SP != 0) begin
-                SP_next = SP - 4'd1;
+        if (disp_wait_active) begin
+          // Waiting for the display to finish a multi-cycle CLS/scroll.
+          advance_pc = 1'b0;
+          // `disp_clear` / `disp_scroll_we` are registered outputs, so the display
+          // doesn't see them until the next clock edge. That means `disp_busy`
+          // will go high *after* we start waiting. To avoid "falling through"
+          // immediately, require that we observe `disp_busy==1` at least once.
+          if (!disp_wait_seen_busy) begin
+            if (disp_busy) begin
+              disp_wait_seen_busy_next = 1'b1;
+            end
+          end else if (!disp_busy) begin
+            disp_wait_active_next = 1'b0;
+            disp_wait_seen_busy_next = 1'b0;
+            PC_next = pc_after;
+            mem_addr_next = pc_after;
+            state_next = ST_FETCH_HI_WAIT;
+          end
+        end else begin
+          case (op)
+            4'h0: begin
+              if (instr == 16'h00E0) begin
+                // 00E0: CLS (clear screen).
+                disp_clear_next = 1'b1;
+                pc_after_next = pc_target;
+                disp_wait_active_next = 1'b1;
+                disp_wait_seen_busy_next = 1'b0;
+                advance_pc = 1'b0;
+              end else if (instr[15:4] == 12'h00C) begin
+                // 00Cn: SCD nibble (Super-CHIP). Scroll down by N rows.
+                disp_scroll_we_next = 1'b1;
+                disp_scroll_dir_next = 2'd0;  // down
+                disp_scroll_n_next = instr[3:0];
+                pc_after_next = pc_target;
+                disp_wait_active_next = 1'b1;
+                disp_wait_seen_busy_next = 1'b0;
+                advance_pc = 1'b0;
+              end else if (instr == 16'h00FB) begin
+                // 00FB: SCR (Super-CHIP). Scroll right by 4 pixels.
+                disp_scroll_we_next = 1'b1;
+                disp_scroll_dir_next = 2'd2;  // right
+                disp_scroll_n_next = 4'd4;
+                pc_after_next = pc_target;
+                disp_wait_active_next = 1'b1;
+                disp_wait_seen_busy_next = 1'b0;
+                advance_pc = 1'b0;
+              end else if (instr == 16'h00FC) begin
+                // 00FC: SCL (Super-CHIP). Scroll left by 4 pixels.
+                disp_scroll_we_next = 1'b1;
+                disp_scroll_dir_next = 2'd1;  // left
+                disp_scroll_n_next = 4'd4;
+                pc_after_next = pc_target;
+                disp_wait_active_next = 1'b1;
+                disp_wait_seen_busy_next = 1'b0;
+                advance_pc = 1'b0;
+              end else if (instr == 16'h00FE) begin
+                // 00FE: LORES (Super-CHIP). Switch to 64x32 mode and clear screen.
+                disp_hires_next = 1'b0;
+                disp_clear_next = 1'b1;
+                pc_after_next = pc_target;
+                disp_wait_active_next = 1'b1;
+                disp_wait_seen_busy_next = 1'b0;
+                advance_pc = 1'b0;
+              end else if (instr == 16'h00FF) begin
+                // 00FF: HIRES (Super-CHIP). Switch to 128x64 mode and clear screen.
+                disp_hires_next = 1'b1;
+                disp_clear_next = 1'b1;
+                pc_after_next = pc_target;
+                disp_wait_active_next = 1'b1;
+                disp_wait_seen_busy_next = 1'b0;
+                advance_pc = 1'b0;
+              end else if (instr == 16'h00EE) begin
+                // 00EE: RET (return from subroutine).
+                if (SP != 0) begin
+                  SP_next = SP - 4'd1;
                 pc_target = stack[SP - 4'd1];
               end
             end else if (instr == 16'h00FD) begin
@@ -762,13 +814,14 @@ module cpu (
 
           default: begin
           end
-        endcase
+          endcase
 
-        // Common "advance to next instruction" path.
-        if (advance_pc) begin
-          PC_next = pc_target;
-          mem_addr_next = pc_target;
-          state_next = ST_FETCH_HI_WAIT;
+          // Common "advance to next instruction" path.
+          if (advance_pc) begin
+            PC_next = pc_target;
+            mem_addr_next = pc_target;
+            state_next = ST_FETCH_HI_WAIT;
+          end
         end
       end
 
@@ -963,7 +1016,8 @@ module cpu (
       key_wait <= 1'b0;
       key_wait_reg <= 4'd0;
 
-      state <= ST_FETCH_HI_WAIT;
+      // Wait for the reset-time display clear to finish before fetching.
+      state <= ST_EXEC;
       instr <= 16'd0;
       hi <= 8'd0;
       lo <= 8'd0;
@@ -976,7 +1030,9 @@ module cpu (
       draw_phase <= 1'b0;
       draw_base <= 12'd0;
       draw_collision <= 1'b0;
-      pc_after <= 12'd0;
+      pc_after <= 12'h200;
+      disp_wait_active <= 1'b1;
+      disp_wait_seen_busy <= 1'b0;
 
       store_base <= 12'd0;
       store_x <= 5'd0;
@@ -1023,6 +1079,8 @@ module cpu (
       draw_base <= draw_base_next;
       draw_collision <= draw_collision_next;
       pc_after <= pc_after_next;
+      disp_wait_active <= disp_wait_active_next;
+      disp_wait_seen_busy <= disp_wait_seen_busy_next;
 
       store_base <= store_base_next;
       store_x <= store_x_next;

@@ -12,11 +12,19 @@ async def reset_and_start(dut):
     await tick(dut, 2)
     dut.reset.value = 0
 
+    # The display clear after reset is now multi-cycle. Wait for it to finish so
+    # tests can safely seed/read framebuffer state without racing the clear.
+    if hasattr(dut, "u_display") and hasattr(dut.u_display, "busy"):
+        for _ in range(300):
+            if int(dut.u_display.busy.value) == 0:
+                break
+            await tick(dut, 1)
+
 async def tick(dut, n):
     for _ in range(n):
         await FallingEdge(dut.clk)
 
-async def run_until_pc(dut, pc, max_ticks=500):
+async def run_until_pc(dut, pc, max_ticks=2000):
     for _ in range(max_ticks):
         if int(dut.u_cpu.PC.value) == pc:
             return
@@ -220,9 +228,8 @@ async def test_6xnn(dut):
     dut.u_mem.ram[0x202].value = 0x61
     dut.u_mem.ram[0x203].value = 0x0C
 
-    await reset_and_start(dut) 
-
-    await tick(dut, 10)
+    await reset_and_start(dut)
+    await run_until_pc(dut, 0x204)
 
     v0 = int(dut.u_cpu.V[0].value)
     v1 = int(dut.u_cpu.V[1].value)
@@ -234,14 +241,17 @@ async def test_6xnn(dut):
 async def test_clear_screen(dut):
     dut.u_mem.ram[0x200].value = 0x00
     dut.u_mem.ram[0x201].value = 0xE0
+    dut.u_mem.ram[0x202].value = 0x62
+    dut.u_mem.ram[0x203].value = 0x01
 
+    await reset_and_start(dut)
+
+    # Seed a non-empty framebuffer, then let CLS clear it.
     dut.u_display.rows[0].value = 1
     dut.u_display.rows[1].value = 1
     dut.u_display.rows[31].value = 1
 
-    await reset_and_start(dut) 
-
-    await tick(dut, 5)
+    await run_until_pc(dut, 0x202)
 
     assert dut.u_display.rows[0].value == 0
     assert dut.u_display.rows[1].value == 0
@@ -253,8 +263,7 @@ async def test_annn(dut):
     dut.u_mem.ram[0x201].value = 0x23
 
     await reset_and_start(dut)
-
-    await tick(dut, 5)
+    await run_until_pc(dut, 0x202)
 
     assert dut.u_cpu.I.value == 0x123
 
@@ -1105,16 +1114,11 @@ async def test_00cn_scroll_down_n(dut):
 
     await reset_and_start(dut)
 
-    # Wait for the post-reset display clear pulse to complete.
-    await tick(dut, 1)
-
     # Seed a simple pattern into the framebuffer before the opcode runs.
     dut.u_display.rows[0].value = 1 << 63  # pixel at x=0
     dut.u_display.rows[1].value = 1 << 62  # pixel at x=1
 
     await run_until_pc(dut, 0x202)
-    # The display is synchronous; scroll applies on the next clock edge.
-    await tick(dut, 1)
 
     assert int(dut.u_display.rows[0].value) == 0
     assert int(dut.u_display.rows[1].value) == 0
@@ -1134,11 +1138,9 @@ async def test_00fb_scroll_right_4(dut):
     write_opcode(ram, 0x202, 0x6201)  # marker
 
     await reset_and_start(dut)
-    await tick(dut, 1)
     dut.u_display.rows[0].value = 1 << 63  # pixel at x=0
 
     await run_until_pc(dut, 0x202)
-    await tick(dut, 1)
 
     # Pixel should move from x=0 -> x=4 (bit 63 -> bit 59).
     assert int(dut.u_display.rows[0].value) == (1 << 59)
@@ -1156,11 +1158,9 @@ async def test_00fc_scroll_left_4(dut):
     write_opcode(ram, 0x202, 0x6201)  # marker
 
     await reset_and_start(dut)
-    await tick(dut, 1)
     dut.u_display.rows[0].value = 1 << 59  # pixel at x=4
 
     await run_until_pc(dut, 0x202)
-    await tick(dut, 1)
 
     # Pixel should move from x=4 -> x=0 (bit 59 -> bit 63).
     assert int(dut.u_display.rows[0].value) == (1 << 63)
@@ -1179,14 +1179,12 @@ async def test_00ff_hires_sets_mode_and_clears(dut):
     write_opcode(ram, 0x202, 0x6201)  # marker
 
     await reset_and_start(dut)
-    await tick(dut, 1)  # let the reset clear pulse complete
 
     # Seed both framebuffers so we can tell if clear actually happens.
     dut.u_display.rows[0].value = 1 << 63
     dut.u_display.hi_rows[0].value = (1 << 127) | (1 << 0)
 
     await run_until_pc(dut, 0x202)
-    await tick(dut, 1)  # display is synchronous; clear applies next cycle
 
     assert int(dut.u_cpu.disp_hires.value) == 1
     assert int(dut.u_display.rows[0].value) == 0
@@ -1211,11 +1209,9 @@ async def test_00fe_lores_sets_mode_and_clears(dut):
     write_opcode(ram, 0x204, 0x6201)  # marker
 
     await reset_and_start(dut)
-    await tick(dut, 1)
 
     # First, enter hires mode.
     await run_until_pc(dut, 0x202)
-    await tick(dut, 1)
     assert int(dut.u_cpu.disp_hires.value) == 1
 
     # Seed buffers again so we can see the LORES clear.
@@ -1223,7 +1219,6 @@ async def test_00fe_lores_sets_mode_and_clears(dut):
     dut.u_display.hi_rows[0].value = (1 << 127) | (1 << 0)
 
     await run_until_pc(dut, 0x204)
-    await tick(dut, 1)
 
     assert int(dut.u_cpu.disp_hires.value) == 0
     assert int(dut.u_display.rows[0].value) == 0
@@ -1260,7 +1255,6 @@ async def test_dxy0_draws_16x16_in_hires_and_collides(dut):
         ram[sprite_base + (row * 2) + 1].value = 0x01
 
     await reset_and_start(dut)
-    await tick(dut, 1)  # let reset clear complete
 
     # Wait until the first draw opcode is "live" and stalling on vblank.
     await run_until_pc(dut, 0x208)
