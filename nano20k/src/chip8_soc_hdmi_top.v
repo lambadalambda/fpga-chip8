@@ -273,7 +273,9 @@ module chip8_soc_hdmi_top (
   wire mem_we_mux = chip8_loading ? soc_chip8_mem_we : mem_we;
   wire [7:0] mem_write_mux = chip8_loading ? soc_chip8_mem_write : mem_write;
 
-  chip8_memory u_mem (
+  chip8_memory #(
+    .USE_DPB(1)
+  ) u_mem (
     .clk(pix_clk),
     .addr(mem_addr_mux),
     .dout(mem_read),
@@ -328,18 +330,70 @@ module chip8_soc_hdmi_top (
   wire [6:0] chip_x_sq = disp_hires ? chip_x_off_sq[9:3] : {1'b0, chip_x_off_sq[9:4]};
   wire [5:0] chip_y_sq = disp_hires ? chip_y_off_sq[8:3] : {1'b0, chip_y_off_sq[8:4]};
 
-  wire [11:0] chip_x_off_43_lo = active_x - k43XStart;  // 0..895 when in_chip_43_lo
-  wire [11:0] chip_y_off_43_lo = active_y - k43YStart;  // 0..671 when in_chip_43_lo
-  wire [6:0] chip_x_43_lo = {1'b0, chip_x_off_43_lo / k43XScale};
-  wire [5:0] chip_y_43_lo = {1'b0, chip_y_off_43_lo / k43YScale};
+  // 4:3 mapping: avoid `/` operators (dividers are huge in FPGA logic) by
+  // tracking chip_x/chip_y with small counters.
+  wire [11:0] chip_x_start_43 = disp_hires ? k43HiXStart : k43XStart;
+  wire [11:0] chip_x_end_43   = disp_hires ? k43HiXEnd   : k43XEnd;
+  wire [11:0] chip_y_start_43 = disp_hires ? k43HiYStart : k43YStart;
+  wire [11:0] chip_y_end_43   = disp_hires ? k43HiYEnd   : k43YEnd;
+  wire [4:0] chip_x_scale_43 = disp_hires ? 5'd6  : 5'd14;
+  wire [4:0] chip_y_scale_43 = disp_hires ? 5'd9  : 5'd21;
 
-  wire [11:0] chip_x_off_43_hi = active_x - k43HiXStart;  // 0..767 when in_chip_43_hi
-  wire [11:0] chip_y_off_43_hi = active_y - k43HiYStart;  // 0..575 when in_chip_43_hi
-  wire [6:0] chip_x_43_hi = chip_x_off_43_hi / k43HiXScale;
-  wire [5:0] chip_y_43_hi = chip_y_off_43_hi / k43HiYScale;
+  reg [6:0] chip_x_43;
+  reg [5:0] chip_y_43;
+  reg [4:0] chip_x_43_sub;
+  reg [4:0] chip_y_43_sub;
 
-  wire [6:0] chip_x_43 = disp_hires ? chip_x_43_hi : chip_x_43_lo;
-  wire [5:0] chip_y_43 = disp_hires ? chip_y_43_hi : chip_y_43_lo;
+  always @(posedge pix_clk or negedge hdmi4_rst_n) begin
+    if (!hdmi4_rst_n) begin
+      chip_x_43 <= 7'd0;
+      chip_y_43 <= 6'd0;
+      chip_x_43_sub <= 5'd0;
+      chip_y_43_sub <= 5'd0;
+    end else begin
+      // Vertical: advance once per active line (on de falling edge).
+      if (vs_pos) begin
+        chip_y_43 <= 6'd0;
+        chip_y_43_sub <= 5'd0;
+      end else if (de_neg) begin
+        if (active_y == (chip_y_start_43 - 12'd1)) begin
+          chip_y_43 <= 6'd0;
+          chip_y_43_sub <= 5'd0;
+        end else if ((active_y >= (chip_y_start_43 - 12'd1)) && (active_y < (chip_y_end_43 - 12'd1))) begin
+          if (chip_y_43_sub == (chip_y_scale_43 - 5'd1)) begin
+            chip_y_43_sub <= 5'd0;
+            chip_y_43 <= chip_y_43 + 6'd1;
+          end else begin
+            chip_y_43_sub <= chip_y_43_sub + 5'd1;
+          end
+        end else begin
+          chip_y_43 <= 6'd0;
+          chip_y_43_sub <= 5'd0;
+        end
+      end
+
+      // Horizontal: advance once per active pixel (while de is high).
+      if (de_pos) begin
+        chip_x_43 <= 7'd0;
+        chip_x_43_sub <= 5'd0;
+      end else if (tp_de_in) begin
+        if (active_x == (chip_x_start_43 - 12'd1)) begin
+          chip_x_43 <= 7'd0;
+          chip_x_43_sub <= 5'd0;
+        end else if ((active_x >= (chip_x_start_43 - 12'd1)) && (active_x < (chip_x_end_43 - 12'd1))) begin
+          if (chip_x_43_sub == (chip_x_scale_43 - 5'd1)) begin
+            chip_x_43_sub <= 5'd0;
+            chip_x_43 <= chip_x_43 + 7'd1;
+          end else begin
+            chip_x_43_sub <= chip_x_43_sub + 5'd1;
+          end
+        end else begin
+          chip_x_43 <= 7'd0;
+          chip_x_43_sub <= 5'd0;
+        end
+      end
+    end
+  end
 
   assign chip_x = in_chip_region ? (aspect_4_3 ? chip_x_43 : chip_x_sq) : 7'd0;
   assign chip_y = in_chip_region ? (aspect_4_3 ? chip_y_43 : chip_y_sq) : 6'd0;

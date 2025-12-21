@@ -33,7 +33,8 @@ SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
 
 # PicoRV32 firmware image (used when building the SDL sim with WITH_SOC enabled).
 SOC_FW_BIN ?= firmware/build/chip8_menu.bin
-SOC_FW_INIT ?= soc/picorv32_fw_init.vh
+SOC_FW_INIT_WORDS ?= soc/picorv32_fw_init_words.vh
+SOC_FW_INIT_DPB ?= soc/picorv32_fw_init_dpb.vh
 SOC_FW_DEPS := firmware/src/start.S firmware/src/main.c firmware/link.ld firmware/Makefile firmware/Dockerfile
 
 $(SOC_FW_BIN): $(SOC_FW_DEPS)
@@ -42,12 +43,13 @@ $(SOC_FW_BIN): $(SOC_FW_DEPS)
 	  $(MAKE) -C firmware docker; \
 	)
 
-$(SOC_FW_INIT): $(SOC_FW_BIN) tools/gen_picorv32_fw_init.py
-	python3 tools/gen_picorv32_fw_init.py $(SOC_FW_BIN) $(SOC_FW_INIT)
+$(SOC_FW_INIT_WORDS) $(SOC_FW_INIT_DPB): $(SOC_FW_BIN) tools/gen_picorv32_fw_init.py
+	python3 tools/gen_picorv32_fw_init.py $(SOC_FW_BIN) $(SOC_FW_INIT_WORDS) $(SOC_FW_INIT_DPB)
 
 SDL_VERILOG_SOURCES := \
   $(VERILOG_SOURCES) \
   $(PWD)/soc/ui_tile_ram.v \
+  $(PWD)/soc/picorv32_mem.v \
   $(PWD)/soc/picorv32_soc.v \
   $(PWD)/picorv32/picorv32.v
 
@@ -57,7 +59,7 @@ SDL_VERILATOR_FLAGS := -DWITH_SOC -I$(PWD)/soc
 sim: $(SDL_RUNNER)
 	CHIP8_HELD_KEY=$(SDL_KEY) CHIP8_HELD_KEY_DELAY=$(SDL_KEY_DELAY) CHIP8_HELD_KEY_LEN=$(SDL_KEY_LEN) ./$(SDL_RUNNER) $(if $(ROM),$(ROM)) $(SDL_CYCLES) $(SDL_ARGS)
 
-$(SDL_RUNNER): $(SDL_VERILOG_SOURCES) $(SOC_FW_INIT) sim/sdl_main.cpp
+$(SDL_RUNNER): $(SDL_VERILOG_SOURCES) $(SOC_FW_INIT_WORDS) sim/sdl_main.cpp
 	@[ -n "$(SDL_CFLAGS)" ] || (echo "sdl2-config not found; install SDL2 (e.g. brew install sdl2)" && exit 1)
 	verilator -cc --exe -Mdir sim_sdl_build --top-module chip8_top --prefix Vtop --public-flat-rw --timescale 1ns/1ps $(SDL_VERILATOR_FLAGS) -CFLAGS "$(SDL_CFLAGS) -DWITH_SOC" -LDFLAGS "$(SDL_LIBS)" -o sdl_runner $(SDL_VERILOG_SOURCES) sim/sdl_main.cpp
 	$(MAKE) -C sim_sdl_build -f Vtop.mk
@@ -115,7 +117,7 @@ NANO20K_SOC_FS := $(NANO20K_SOC_BUILD_DIR)/chip8_nano20k_soc.fs
 nano20k_soc: $(NANO20K_SOC_FS)
 
 $(NANO20K_SOC_FS): nano20k/build_soc.tcl nano20k/src/chip8_soc_hdmi_top.v \
-	src/cpu.v src/display.v src/memory.v soc/picorv32_soc.v soc/ui_tile_ram.v soc/ui_font8x8.v picorv32/picorv32.v $(SOC_FW_INIT) \
+	src/cpu.v src/display.v src/memory.v soc/picorv32_mem.v soc/picorv32_soc.v soc/ui_tile_ram.v soc/ui_font8x8.v picorv32/picorv32.v $(SOC_FW_INIT_DPB) \
 	nano20k/src/chip8_soc_hdmi.cst hdmi_example/src/nano_20k_video.sdc \
 	nano20k/src/tmds_channel.v nano20k/src/dvi_tx_open.v hdmi_example/src/gowin_rpll/TMDS_rPLL.v \
 	hdmi_example/src/testpattern.v hdmi_example/src/key_led_ctrl.v
@@ -129,5 +131,5 @@ nano20k_apicula:
 	$(MAKE) -f nano20k/Makefile.apicula ROM=$(NANO20K_ROM)
 
 .PHONY: nano20k_soc_apicula
-nano20k_soc_apicula: $(SOC_FW_INIT)
+nano20k_soc_apicula: $(SOC_FW_INIT_DPB)
 	$(MAKE) -f nano20k/Makefile.apicula ROM=$(NANO20K_ROM) TOP=chip8_soc_hdmi_top BUILD_DIR=$(PWD)/build/nano20k_soc_apicula

@@ -277,6 +277,74 @@ static inline void chip8_mem_write8(uint16_t addr, uint8_t value) {
   *(volatile uint8_t*)(kChip8MemBase + (uint32_t)addr) = value;
 }
 
+// CHIP-8 fontset locations (matches src/memory.v conventions).
+static const uint16_t kChip8FontBase = 0x050u;     // 4x5 sprites, 5 bytes per digit
+static const uint16_t kChip8BigFontBase = 0x0A0u;  // Super-CHIP 8x10 sprites, 10 bytes per digit
+
+static const uint8_t kFontSmall[16u * 5u] = {
+  // 0
+  0xF0, 0x90, 0x90, 0x90, 0xF0,
+  // 1
+  0x20, 0x60, 0x20, 0x20, 0x70,
+  // 2
+  0xF0, 0x10, 0xF0, 0x80, 0xF0,
+  // 3
+  0xF0, 0x10, 0xF0, 0x10, 0xF0,
+  // 4
+  0x90, 0x90, 0xF0, 0x10, 0x10,
+  // 5
+  0xF0, 0x80, 0xF0, 0x10, 0xF0,
+  // 6
+  0xF0, 0x80, 0xF0, 0x90, 0xF0,
+  // 7
+  0xF0, 0x10, 0x20, 0x40, 0x40,
+  // 8
+  0xF0, 0x90, 0xF0, 0x90, 0xF0,
+  // 9
+  0xF0, 0x90, 0xF0, 0x10, 0xF0,
+  // A
+  0xF0, 0x90, 0xF0, 0x90, 0x90,
+  // B
+  0xE0, 0x90, 0xE0, 0x90, 0xE0,
+  // C
+  0xF0, 0x80, 0x80, 0x80, 0xF0,
+  // D
+  0xE0, 0x90, 0x90, 0x90, 0xE0,
+  // E
+  0xF0, 0x80, 0xF0, 0x80, 0xF0,
+  // F
+  0xF0, 0x80, 0xF0, 0x80, 0x80,
+};
+
+static uint8_t expand_4_to_8(uint8_t nib) {
+  // Expand 4 bits into 8 bits by duplicating each pixel horizontally.
+  // nib[3] becomes the left-most two pixels, nib[0] the right-most two.
+  uint8_t out = 0;
+  out |= (nib & 0x8u) ? 0xC0u : 0x00u;
+  out |= (nib & 0x4u) ? 0x30u : 0x00u;
+  out |= (nib & 0x2u) ? 0x0Cu : 0x00u;
+  out |= (nib & 0x1u) ? 0x03u : 0x00u;
+  return out;
+}
+
+static void chip8_load_fontset(void) {
+  // Classic CHIP-8 font sprites (0..F), 5 bytes per digit, placed at 0x050.
+  for (uint32_t i = 0; i < (uint32_t)(sizeof kFontSmall); ++i) {
+    chip8_mem_write8((uint16_t)(kChip8FontBase + (uint16_t)i), kFontSmall[i]);
+  }
+
+  // Super-CHIP "big" sprites: scale the 4x5 font 2x to build 8x10 glyphs.
+  for (uint32_t d = 0; d < 16u; ++d) {
+    for (uint32_t r = 0; r < 5u; ++r) {
+      uint8_t small_row = kFontSmall[d * 5u + r];
+      uint8_t wide_row = expand_4_to_8((uint8_t)(small_row >> 4));
+      uint16_t base = (uint16_t)(kChip8BigFontBase + (d * 10u) + (r * 2u));
+      chip8_mem_write8((uint16_t)(base + 0u), wide_row);
+      chip8_mem_write8((uint16_t)(base + 1u), wide_row);
+    }
+  }
+}
+
 static uint8_t chip8_load_rom(const char* path, uint32_t* out_size) {
   FIL f;
   FRESULT fr = f_open(&f, path, FA_READ);
@@ -398,6 +466,7 @@ int main(void) {
 
           draw_status_row(kStatusRow, "LOADING ROM...");
           uint32_t loaded = 0;
+          chip8_load_fontset();
           uint8_t ok = chip8_load_rom(path, &loaded);
           draw_status_row(kStatusRow, ok ? "ROM LOADED" : "ERROR: LOAD FAILED");
 

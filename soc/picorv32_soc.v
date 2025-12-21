@@ -40,7 +40,8 @@ module picorv32_soc #(
   wire [31:0] mem_addr;
   wire [31:0] mem_wdata;
   wire [ 3:0] mem_wstrb;
-  reg  [31:0] mem_rdata;
+  wire [31:0] mem_rdata;
+  reg  [31:0] mmio_rdata;
 
   // Unused PicoRV32 interfaces (wired off to keep Verilator happy).
   wire        mem_la_read;
@@ -98,7 +99,24 @@ module picorv32_soc #(
   );
 
   // On-chip memory (word addressed via mem_addr >> 2).
-  reg [31:0] memory [0:MEM_WORDS-1];
+  wire mem_ram_region = (mem_addr < 4 * MEM_WORDS);
+  localparam integer MEM_ADDR_WIDTH = $clog2(MEM_WORDS);
+  wire [MEM_ADDR_WIDTH-1:0] mem_word_addr = mem_addr[MEM_ADDR_WIDTH+1:2];
+  wire [3:0] mem_ram_wstrb =
+      (mem_valid && !mem_ready && mem_ram_region) ? mem_wstrb : 4'b0000;
+  wire [31:0] mem_ram_rdata;
+  assign mem_rdata = mem_ram_region ? mem_ram_rdata : mmio_rdata;
+
+  picorv32_mem #(
+    .MEM_WORDS(MEM_WORDS)
+  ) u_mem (
+    .clk(clk),
+    .resetn(resetn),
+    .addr(mem_word_addr),
+    .wdata(mem_wdata),
+    .wstrb(mem_ram_wstrb),
+    .rdata(mem_ram_rdata)
+  );
 
   // UI tilemap: 80x45 cells, each cell stores {attr[7:0], ch[7:0]}.
   // attr bit0 = invert (swap foreground/background).
@@ -115,20 +133,6 @@ module picorv32_soc #(
   reg [11:0] ui_ram_write_addr;
   reg [15:0] ui_ram_write_data;
   wire [15:0] ui_ram_read_data;
-
-  integer i;
-  initial begin
-`ifdef VERILATOR
-    // Deterministic startup values in simulation.
-    for (i = 0; i < MEM_WORDS; i = i + 1) begin
-      memory[i] = 32'h0000_0000;
-    end
-`endif
-
-    // Firmware image (generated from firmware/build/chip8_menu.bin).
-    // This file is created by `tools/gen_picorv32_fw_init.py` and ignored by git.
-    `include "picorv32_fw_init.vh"
-  end
 
   // UI tilemap storage (BRAM-backed in synthesis; array model in Verilator).
   ui_tile_ram u_ui_ram (
@@ -193,7 +197,7 @@ module picorv32_soc #(
   always @(posedge clk) begin
     if (!resetn) begin
       mem_ready <= 1'b0;
-      mem_rdata <= 32'h0000_0000;
+      mmio_rdata <= 32'h0000_0000;
       mmio_reg <= 32'h0000_0000;
       chip8_mem_we <= 1'b0;
       chip8_mem_addr <= 12'd0;
@@ -220,6 +224,7 @@ module picorv32_soc #(
       sd_spi_bit <= 3'd0;
     end else begin
       mem_ready <= 1'b0;
+      mmio_rdata <= 32'h0000_0000;
       ui_ram_write_en <= 1'b0;
       chip8_mem_we <= 1'b0;
 
@@ -254,18 +259,13 @@ module picorv32_soc #(
 
       if (mem_valid && !mem_ready) begin
         // RAM/ROM region.
-        if (mem_addr < 4 * MEM_WORDS) begin
+        if (mem_ram_region) begin
           mem_ready <= 1'b1;
-          mem_rdata <= memory[mem_addr >> 2];
-          if (mem_wstrb[0]) memory[mem_addr >> 2][ 7: 0] <= mem_wdata[ 7: 0];
-          if (mem_wstrb[1]) memory[mem_addr >> 2][15: 8] <= mem_wdata[15: 8];
-          if (mem_wstrb[2]) memory[mem_addr >> 2][23:16] <= mem_wdata[23:16];
-          if (mem_wstrb[3]) memory[mem_addr >> 2][31:24] <= mem_wdata[31:24];
         end
         // MMIO: single debug register at 0x6000_0000.
         else if (mem_addr == kMmioRegAddr) begin
           mem_ready <= 1'b1;
-          mem_rdata <= mmio_reg;
+          mmio_rdata <= mmio_reg;
           if (mem_wstrb[0]) mmio_reg[ 7: 0] <= mem_wdata[ 7: 0];
           if (mem_wstrb[1]) mmio_reg[15: 8] <= mem_wdata[15: 8];
           if (mem_wstrb[2]) mmio_reg[23:16] <= mem_wdata[23:16];
@@ -275,7 +275,6 @@ module picorv32_soc #(
         // Intended for firmware ROM loading while the CHIP-8 core is held in reset.
         else if ((mem_addr >= kChip8MemBase) && (mem_addr < kChip8MemEnd)) begin
           mem_ready <= 1'b1;
-          mem_rdata <= 32'h0000_0000;
           if (mem_wstrb != 4'b0000) begin
             chip8_mem_we <= 1'b1;
             // PicoRV32's external bus is word-addressed. For sub-word stores it
@@ -301,12 +300,12 @@ module picorv32_soc #(
         // Buttons: read latched edge events (auto-clears on read).
         else if (mem_addr == kButtonsAddr) begin
           mem_ready <= 1'b1;
-          mem_rdata <= {22'd0, button_level, 6'd0, button_events_now};
+          mmio_rdata <= {22'd0, button_level, 6'd0, button_events_now};
         end
         // SD SPI control (chip select).
         else if (mem_addr == kSdSpiCtrlAddr) begin
           mem_ready <= 1'b1;
-          mem_rdata <= {29'd0, sd_spi_busy, sd_miso, sd_cs_n};
+          mmio_rdata <= {29'd0, sd_spi_busy, sd_miso, sd_cs_n};
           if (mem_wstrb != 4'b0000) begin
             sd_cs_n <= mem_wdata[0];
           end
@@ -314,7 +313,7 @@ module picorv32_soc #(
         // SD SPI transfer (byte).
         else if (mem_addr == kSdSpiXferAddr) begin
           mem_ready <= 1'b1;
-          mem_rdata <= {sd_spi_busy, 23'd0, sd_spi_rx};
+          mmio_rdata <= {sd_spi_busy, 23'd0, sd_spi_rx};
           if (!sd_spi_busy && (mem_wstrb != 4'b0000)) begin
             sd_spi_busy <= 1'b1;
             sd_spi_div_cnt <= kSdSpiHalfDiv;
@@ -328,7 +327,7 @@ module picorv32_soc #(
         // UI control: clear tilemap (write) / read busy status.
         else if (mem_addr == kUiClearAddr) begin
           mem_ready <= 1'b1;
-          mem_rdata <= {31'd0, ui_clear_active};
+          mmio_rdata <= {31'd0, ui_clear_active};
           if (mem_wstrb != 4'b0000) begin
             ui_clear_active <= 1'b1;
             ui_clear_idx <= 12'd0;
@@ -337,7 +336,6 @@ module picorv32_soc #(
         // UI tilemap: 0x6100_0000 + idx*4, low 16 bits hold {attr,ch}.
         else if ((mem_addr >= kUiTileBase) && (mem_addr < kUiTileEnd)) begin
           mem_ready <= 1'b1;
-          mem_rdata <= 32'h0000_0000;
           // Software writes a full 32-bit word (store word), so we can treat this
           // as a single 16-bit write.
           if (mem_wstrb != 4'b0000) begin
@@ -349,7 +347,6 @@ module picorv32_soc #(
         // Everything else: read as 0, ack immediately.
         else begin
           mem_ready <= 1'b1;
-          mem_rdata <= 32'h0000_0000;
         end
       end
 

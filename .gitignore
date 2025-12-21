@@ -2,6 +2,7 @@ __pycache__
 .DS_Store
 apicula
 build
+impl
 obj_dir
 sim_build
 sim_build_cocotb
@@ -10,3 +11,5 @@ sim_sdl_build.dSYM
 results.xml
 firmware/build
 soc/picorv32_fw_init.vh
+soc/picorv32_fw_init_words.vh
+soc/picorv32_fw_init_dpb.vh

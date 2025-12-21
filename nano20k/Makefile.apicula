@@ -36,6 +36,7 @@ ifeq ($(TOP),chip8_soc_hdmi_top)
 VERILOG_SOURCES += \
   $(ROOT_DIR)/nano20k/src/chip8_soc_hdmi_top.v \
   $(ROOT_DIR)/picorv32/picorv32.v \
+  $(ROOT_DIR)/soc/picorv32_mem.v \
   $(ROOT_DIR)/soc/picorv32_soc.v \
   $(ROOT_DIR)/soc/ui_tile_ram.v \
   $(ROOT_DIR)/soc/ui_font8x8.v

@@ -21,6 +21,7 @@ add_file -type verilog [file join $root_dir src/memory.v]
 
 # PicoRV32 softcore + minimal SoC wrapper
 add_file -type verilog [file join $root_dir picorv32/picorv32.v]
+add_file -type verilog [file join $root_dir soc/picorv32_mem.v]
 add_file -type verilog [file join $root_dir soc/picorv32_soc.v]
 add_file -type verilog [file join $root_dir soc/ui_tile_ram.v]
 add_file -type verilog [file join $root_dir soc/ui_font8x8.v]
