@@ -679,3 +679,58 @@ If we ever need more margin (e.g., different boards/temperatures), the next arch
 - store the framebuffer in true block RAM with a clean read pipeline for HDMI
 
 That’s a bigger refactor, but it’s the “textbook” way to avoid tight timing when you have a video pixel clock.
+
+## 2025-12-22 — Nano20K SoC: “valid HDMI, but black screen”
+
+### Symptom
+
+On hardware (`make nano20k_soc`), the monitor locks to a valid 1280x720@60 signal, but the displayed image is completely black (no menu overlay, no CHIP-8 output).
+
+### Likely cause
+
+This wasn’t a TMDS/clocking issue (the sink locks to a stable mode). Instead, the pixel generation path could legitimately output *all zeros* (black) when:
+
+- the UI tilemap is blank (all cells are `' '` with no invert attribute), and
+- the CHIP-8 core is held in reset / not drawing.
+
+Compounding the confusion: we already had “bring-up” visuals (green full-screen border, red CHIP-8 border, debug squares) computed inside `nano20k/src/chip8_soc_hdmi_top.v`, but they were **never actually mixed into the final RGB mux** — so a failure of either UI or CHIP-8 looked identical to “HDMI is broken”.
+
+### What changed
+
+1) **Add sticky SoC bring-up debug flags**
+
+In `soc/picorv32_soc.v`:
+
+- `dbg_ifetch0_seen` / `dbg_ifetch0_data`: latches the first instruction fetch from address 0 (helps confirm firmware INIT RAM is correct on FPGA).
+- `dbg_mmio_write_seen`: goes high once firmware writes the control/MMIO register.
+- `dbg_ui_write_seen`: goes high once firmware writes any UI tilemap cell.
+
+These are intentionally “sticky until reset” so we can see them even if the firmware runs quickly.
+
+2) **Make the hardware top always show something**
+
+In `nano20k/src/chip8_soc_hdmi_top.v`, the final pixel priority mux now includes:
+
+- debug squares (including new SoC squares: IF / MM / UI / TRAP),
+- full-screen green border,
+- CHIP-8 region red border,
+- then UI overlay and CHIP-8 pixels.
+
+So “black screen” can now mean “we’re truly drawing black”, not “we forgot to wire debug pixels”.
+
+### How to interpret it on hardware
+
+Top-left bring-up squares (inside the green border):
+
+- **IF**: filled green if the first fetched instruction word matches the expected firmware image, filled red if it doesn’t.
+- **MM**: filled blue once firmware writes `mmio_reg`.
+- **UI**: filled white once firmware writes any UI tile.
+- **TR**: filled red if the SoC has trapped.
+
+If **IF/MM/UI are all outlines**, the SoC likely isn’t executing at all (reset/clock/INIT issue).
+If **IF is green but UI is still an outline**, firmware is probably stuck before it starts drawing UI (e.g., blocked waiting on a peripheral/loop).
+
+### Verification
+
+- `make test` still passes (cocotb regression)
+- `make nano20k_soc` builds successfully (Gowin synthesis + PNR)

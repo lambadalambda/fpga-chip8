@@ -125,6 +125,10 @@ module chip8_soc_hdmi_top (
   wire soc_chip8_mem_we;
   wire [11:0] soc_chip8_mem_addr;
   wire [7:0] soc_chip8_mem_write;
+  wire soc_dbg_mmio_write_seen;
+  wire soc_dbg_ui_write_seen;
+  wire soc_dbg_ifetch0_seen;
+  wire [31:0] soc_dbg_ifetch0_data;
 
   // CHIP-8 framebuffer coordinates (used both for CHIP-8 pixels and the SoC overlay).
   wire [6:0] chip_x;
@@ -204,7 +208,11 @@ module chip8_soc_hdmi_top (
     .chip8_mem_addr(soc_chip8_mem_addr),
     .chip8_mem_write(soc_chip8_mem_write),
     .ui_read_addr(soc_ui_read_addr),
-    .ui_read_data(soc_ui_read_data)
+    .ui_read_data(soc_ui_read_data),
+    .dbg_mmio_write_seen(soc_dbg_mmio_write_seen),
+    .dbg_ui_write_seen(soc_dbg_ui_write_seen),
+    .dbg_ifetch0_seen(soc_dbg_ifetch0_seen),
+    .dbg_ifetch0_data(soc_dbg_ifetch0_data)
   );
 
   always @(posedge pix_clk or negedge hdmi4_rst_n) begin
@@ -533,6 +541,10 @@ module chip8_soc_hdmi_top (
   localparam [11:0] kDbgRom1X  = kDbgRom0X  + kDbgSqSize + kDbgSqGap;
   localparam [11:0] kDbgRomEX  = kDbgRom1X  + kDbgSqSize + kDbgSqGap;
   localparam [11:0] kDbgRomFX  = kDbgRomEX  + kDbgSqSize + kDbgSqGap;
+  localparam [11:0] kDbgSocIFX    = kDbgRomFX + kDbgSqSize + kDbgSqGap;
+  localparam [11:0] kDbgSocMmioX  = kDbgSocIFX + kDbgSqSize + kDbgSqGap;
+  localparam [11:0] kDbgSocUiX    = kDbgSocMmioX + kDbgSqSize + kDbgSqGap;
+  localparam [11:0] kDbgSocTrapX  = kDbgSocUiX + kDbgSqSize + kDbgSqGap;
 
   function in_sq;
     input [11:0] x;
@@ -569,6 +581,18 @@ module chip8_soc_hdmi_top (
   wire dbg_romE_in = tp_de_in && in_sq(active_x, active_y, kDbgRomEX, kDbgSqY0);
   wire dbg_romF_in = tp_de_in && in_sq(active_x, active_y, kDbgRomFX, kDbgSqY0);
 
+  // SoC bring-up squares:
+  // - IF  = first instruction word fetch (green if expected, red if unexpected)
+  // - MM  = any MMIO write seen
+  // - UI  = any UI tilemap write seen
+  // - TR  = SoC trap asserted
+  wire dbg_soc_if_in   = tp_de_in && in_sq(active_x, active_y, kDbgSocIFX,   kDbgSqY0);
+  wire dbg_soc_mmio_in = tp_de_in && in_sq(active_x, active_y, kDbgSocMmioX, kDbgSqY0);
+  wire dbg_soc_ui_in   = tp_de_in && in_sq(active_x, active_y, kDbgSocUiX,   kDbgSqY0);
+  wire dbg_soc_trap_in = tp_de_in && in_sq(active_x, active_y, kDbgSocTrapX, kDbgSqY0);
+
+  wire soc_ifetch0_ok = (soc_dbg_ifetch0_data == 32'h0001_0117);
+
   // Expected bytes for heart_monitor.ch8
   wire rom0_ok = (rom_200 == 8'h00);
   wire rom1_ok = (rom_201 == 8'hE0);
@@ -577,7 +601,8 @@ module chip8_soc_hdmi_top (
 
   wire dbg_any =
       dbg_clear_in || dbg_draw_in ||
-      dbg_rom0_in || dbg_rom1_in || dbg_romE_in || dbg_romF_in;
+      dbg_rom0_in || dbg_rom1_in || dbg_romE_in || dbg_romF_in ||
+      dbg_soc_if_in || dbg_soc_mmio_in || dbg_soc_ui_in || dbg_soc_trap_in;
 
   wire dbg_outline =
       (sq_outline(active_x, active_y, kDbgClearX, kDbgSqY0) ||
@@ -585,7 +610,11 @@ module chip8_soc_hdmi_top (
        sq_outline(active_x, active_y, kDbgRom0X,  kDbgSqY0) ||
        sq_outline(active_x, active_y, kDbgRom1X,  kDbgSqY0) ||
        sq_outline(active_x, active_y, kDbgRomEX,  kDbgSqY0) ||
-       sq_outline(active_x, active_y, kDbgRomFX,  kDbgSqY0));
+       sq_outline(active_x, active_y, kDbgRomFX,  kDbgSqY0) ||
+       sq_outline(active_x, active_y, kDbgSocIFX,   kDbgSqY0) ||
+       sq_outline(active_x, active_y, kDbgSocMmioX, kDbgSqY0) ||
+       sq_outline(active_x, active_y, kDbgSocUiX,   kDbgSqY0) ||
+       sq_outline(active_x, active_y, kDbgSocTrapX, kDbgSqY0));
 
   wire dbg_fill_clear = dbg_clear_in && saw_clear;
   wire dbg_fill_draw  = dbg_draw_in  && saw_draw;
@@ -593,12 +622,20 @@ module chip8_soc_hdmi_top (
   wire dbg_fill_rom1  = dbg_rom1_in && have_201;
   wire dbg_fill_romE  = dbg_romE_in && have_20e;
   wire dbg_fill_romF  = dbg_romF_in && have_20f;
+  wire dbg_fill_soc_ifetch = dbg_soc_if_in && soc_dbg_ifetch0_seen;
+  wire dbg_fill_soc_mmio   = dbg_soc_mmio_in && soc_dbg_mmio_write_seen;
+  wire dbg_fill_soc_ui     = dbg_soc_ui_in && soc_dbg_ui_write_seen;
+  wire dbg_fill_soc_trap   = dbg_soc_trap_in && soc_trap;
 
   // Debug square colors.
   // Outline is dim gray; fills are bright.
   wire [7:0] dbg_r =
       dbg_fill_clear ? 8'h00 :
       dbg_fill_draw  ? 8'hFF :
+      dbg_fill_soc_ifetch ? (soc_ifetch0_ok ? 8'h00 : 8'hFF) :
+      dbg_fill_soc_mmio   ? 8'h00 :
+      dbg_fill_soc_ui     ? 8'hFF :
+      dbg_fill_soc_trap   ? 8'hFF :
       (dbg_fill_rom0 && !rom0_ok) ? 8'hFF :
       (dbg_fill_rom1 && !rom1_ok) ? 8'hFF :
       (dbg_fill_romE && !romE_ok) ? 8'hFF :
@@ -612,6 +649,10 @@ module chip8_soc_hdmi_top (
   wire [7:0] dbg_g =
       dbg_fill_clear ? 8'hFF :
       dbg_fill_draw  ? 8'h00 :
+      dbg_fill_soc_ifetch ? (soc_ifetch0_ok ? 8'hFF : 8'h00) :
+      dbg_fill_soc_mmio   ? 8'h80 :
+      dbg_fill_soc_ui     ? 8'hFF :
+      dbg_fill_soc_trap   ? 8'h00 :
       (dbg_fill_rom0 && !rom0_ok) ? 8'h00 :
       (dbg_fill_rom1 && !rom1_ok) ? 8'h00 :
       (dbg_fill_romE && !romE_ok) ? 8'h00 :
@@ -625,6 +666,9 @@ module chip8_soc_hdmi_top (
   wire [7:0] dbg_b =
       dbg_fill_clear ? 8'hFF :
       dbg_fill_draw  ? 8'hFF :
+      dbg_fill_soc_mmio ? 8'hFF :
+      dbg_fill_soc_ui   ? 8'hFF :
+      (dbg_fill_soc_ifetch || dbg_fill_soc_trap) ? 8'h00 :
       (dbg_fill_rom0 || dbg_fill_rom1 || dbg_fill_romE || dbg_fill_romF) ? 8'h00 :
       dbg_outline ? 8'h40 : 8'h00;
 
@@ -744,14 +788,28 @@ module chip8_soc_hdmi_top (
   wire [7:0] ui_g = ui_invert ? (ui_glyph_bit ? 8'hFF : 8'h20) : 8'hD0;
   wire [7:0] ui_b = ui_invert ? (ui_glyph_bit ? 8'hFF : 8'h60) : 8'hFF;
 
-  // Priority: UI overlay > CHIP-8 pixels.
+  // Priority (top-most first):
+  // - Debug squares (bring-up)
+  // - Full-screen border (bring-up)
+  // - CHIP-8 region border (coordinate mapping)
+  // - UI overlay (menu)
+  // - CHIP-8 pixels
   wire [7:0] vid_r =
+      dbg_any_d1        ? dbg_r_d1 :
+      border_on_d1      ? 8'h00 :
+      chip_border_on_d1 ? 8'hFF :
       ui_pixel_active   ? ui_r :
       chip_on_d1        ? 8'hFF : 8'h00;
   wire [7:0] vid_g =
+      dbg_any_d1        ? dbg_g_d1 :
+      border_on_d1      ? 8'hFF :
+      chip_border_on_d1 ? 8'h00 :
       ui_pixel_active   ? ui_g :
       chip_on_d1        ? 8'hFF : 8'h00;
   wire [7:0] vid_b =
+      dbg_any_d1        ? dbg_b_d1 :
+      border_on_d1      ? 8'h00 :
+      chip_border_on_d1 ? 8'h00 :
       ui_pixel_active   ? ui_b :
       chip_on_d1        ? 8'hFF : 8'h00;
   wire vid_de = vid_de_d1;

@@ -30,7 +30,18 @@ module picorv32_soc #(
   // UI tilemap readout (for the video renderer).
   // Address is (row * 80) + col for an 80x45 grid (0..3599).
   input      [11:0] ui_read_addr,
-  output     [15:0] ui_read_data
+  output     [15:0] ui_read_data,
+
+  // ------------------------------------------------------------
+  // Bring-up/debug signals (sticky until reset).
+  //
+  // These are meant to help debug "black screen" bring-up failures where we
+  // don't know whether the CPU is actually executing firmware and whether the
+  // UI tilemap is being updated.
+  output reg        dbg_mmio_write_seen,
+  output reg        dbg_ui_write_seen,
+  output reg        dbg_ifetch0_seen,
+  output reg [31:0] dbg_ifetch0_data
 );
 
   // PicoRV32 memory bus.
@@ -196,6 +207,10 @@ module picorv32_soc #(
   reg [7:0] sd_spi_rx_shift;
   reg [2:0] sd_spi_bit;
 
+  // Debug: latch the first instruction word fetched from address 0.
+  // This helps confirm that firmware initialization (INIT RAM) worked on FPGA.
+  reg dbg_ifetch0_pending;
+
   always @(posedge clk) begin
     if (!resetn) begin
       mem_ready <= 1'b0;
@@ -224,6 +239,12 @@ module picorv32_soc #(
       sd_spi_rx <= 8'hFF;
       sd_spi_rx_shift <= 8'h00;
       sd_spi_bit <= 3'd0;
+
+      dbg_mmio_write_seen <= 1'b0;
+      dbg_ui_write_seen <= 1'b0;
+      dbg_ifetch0_seen <= 1'b0;
+      dbg_ifetch0_data <= 32'h0000_0000;
+      dbg_ifetch0_pending <= 1'b0;
     end else begin
       mem_ready <= 1'b0;
       mmio_rdata <= 32'h0000_0000;
@@ -268,6 +289,9 @@ module picorv32_soc #(
         else if (mem_addr == kMmioRegAddr) begin
           mem_ready <= 1'b1;
           mmio_rdata <= mmio_reg;
+          if (mem_wstrb != 4'b0000) begin
+            dbg_mmio_write_seen <= 1'b1;
+          end
           if (mem_wstrb[0]) mmio_reg[ 7: 0] <= mem_wdata[ 7: 0];
           if (mem_wstrb[1]) mmio_reg[15: 8] <= mem_wdata[15: 8];
           if (mem_wstrb[2]) mmio_reg[23:16] <= mem_wdata[23:16];
@@ -341,6 +365,7 @@ module picorv32_soc #(
           // Software writes a full 32-bit word (store word), so we can treat this
           // as a single 16-bit write.
           if (mem_wstrb != 4'b0000) begin
+            dbg_ui_write_seen <= 1'b1;
             ui_ram_write_en <= 1'b1;
             ui_ram_write_addr <= ui_tile_index;
             ui_ram_write_data <= mem_wdata[15:0];
@@ -362,6 +387,20 @@ module picorv32_soc #(
           ui_clear_active <= 1'b0;
         end else begin
           ui_clear_idx <= ui_clear_idx + 12'd1;
+        end
+      end
+
+      // Instruction-fetch debug capture.
+      // Detect the first instruction fetch at address 0 and capture the word one
+      // cycle later (when mem_ram_rdata has been updated by u_mem).
+      if (!dbg_ifetch0_seen) begin
+        if (dbg_ifetch0_pending) begin
+          dbg_ifetch0_data <= mem_ram_rdata;
+          dbg_ifetch0_seen <= 1'b1;
+          dbg_ifetch0_pending <= 1'b0;
+        end else if (mem_valid && !mem_ready && mem_ram_region && mem_instr &&
+                     (mem_word_addr == {MEM_ADDR_WIDTH{1'b0}})) begin
+          dbg_ifetch0_pending <= 1'b1;
         end
       end
     end

@@ -77,6 +77,10 @@ module chip8_top(
   wire soc_trap;
   wire [31:0] soc_mmio_reg;
   wire [15:0] soc_ui_read_data;
+  wire soc_dbg_mmio_write_seen;
+  wire soc_dbg_ui_write_seen;
+  wire soc_dbg_ifetch0_seen;
+  wire [31:0] soc_dbg_ifetch0_data;
 
   picorv32_soc u_soc (
     .clk(clk),
@@ -92,7 +96,11 @@ module chip8_top(
     .chip8_mem_addr(),
     .chip8_mem_write(),
     .ui_read_addr(12'd0),
-    .ui_read_data(soc_ui_read_data)
+    .ui_read_data(soc_ui_read_data),
+    .dbg_mmio_write_seen(soc_dbg_mmio_write_seen),
+    .dbg_ui_write_seen(soc_dbg_ui_write_seen),
+    .dbg_ifetch0_seen(soc_dbg_ifetch0_seen),
+    .dbg_ifetch0_data(soc_dbg_ifetch0_data)
   );
 `endif
 
