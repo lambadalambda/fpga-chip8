@@ -1,5 +1,5 @@
 module chip8_soc_hdmi_top #(
-  parameter integer DEBUG_OVERLAY = 1
+  parameter integer DEBUG_OVERLAY = 0
 ) (
   input             I_clk,         // 27MHz
   input             I_rst,
