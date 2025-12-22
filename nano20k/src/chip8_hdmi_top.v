@@ -270,6 +270,15 @@ module chip8_hdmi_top (
   wire [6:0] chip_x = in_chip_region ? (aspect_4_3 ? chip_x_43 : chip_x_sq) : 7'd0;
   wire [5:0] chip_y = in_chip_region ? (aspect_4_3 ? chip_y_43 : chip_y_sq) : 6'd0;
 
+  // Pipeline CHIP-8 read coordinates + sync by one cycle. This shortens the
+  // critical path through the display RAM read on the 74.25MHz pixel clock.
+  reg [6:0] chip_x_d1;
+  reg [5:0] chip_y_d1;
+  reg in_chip_region_d1;
+  reg vid_de_d1;
+  reg vid_hs_d1;
+  reg vid_vs_d1;
+
   wire disp_pixel_on;
 
   chip8_display u_display (
@@ -285,10 +294,28 @@ module chip8_hdmi_top (
     .draw_byte(disp_draw_byte),
     .draw_collision(disp_draw_collision),
     .busy(disp_busy),
-    .read_x(chip_x),
-    .read_y(chip_y),
+    .read_x(chip_x_d1),
+    .read_y(chip_y_d1),
     .read_pixel(disp_pixel_on)
   );
+
+  always @(posedge pix_clk or negedge hdmi4_rst_n) begin
+    if (!hdmi4_rst_n) begin
+      chip_x_d1 <= 7'd0;
+      chip_y_d1 <= 6'd0;
+      in_chip_region_d1 <= 1'b0;
+      vid_de_d1 <= 1'b0;
+      vid_hs_d1 <= 1'b0;
+      vid_vs_d1 <= 1'b0;
+    end else begin
+      chip_x_d1 <= chip_x;
+      chip_y_d1 <= chip_y;
+      in_chip_region_d1 <= in_chip_region;
+      vid_de_d1 <= tp_de_in;
+      vid_hs_d1 <= tp_hs_in;
+      vid_vs_d1 <= tp_vs_in;
+    end
+  end
 
   // Debug: latch whether the CPU has ever cleared or drawn (helps distinguish "TMDS works but CPU isn't drawing").
   reg saw_clear;
@@ -441,8 +468,6 @@ module chip8_hdmi_top (
   wire romE_ok = (rom_20e == 8'hD1);
   wire romF_ok = (rom_20f == 8'h0D);
 
-  wire chip_on = tp_de_in && in_chip_region && disp_pixel_on;
-
   wire dbg_any =
       dbg_clear_in || dbg_draw_in ||
       dbg_rom0_in || dbg_rom1_in || dbg_romE_in || dbg_romF_in;
@@ -496,15 +521,43 @@ module chip8_hdmi_top (
       (dbg_fill_rom0 || dbg_fill_rom1 || dbg_fill_romE || dbg_fill_romF) ? 8'h00 :
       dbg_outline ? 8'h40 : 8'h00;
 
+  wire chip_on_d1 = vid_de_d1 && in_chip_region_d1 && disp_pixel_on;
+
   // Output only the CHIP-8 pixels (the old bring-up debug borders/squares
   // were useful, but they clobber both the CHIP-8 framebuffer and the SoC UI
   // overlay when enabled).
-  wire [7:0] vid_r = chip_on ? 8'hFF : 8'h00;
-  wire [7:0] vid_g = chip_on ? 8'hFF : 8'h00;
-  wire [7:0] vid_b = chip_on ? 8'hFF : 8'h00;
-  wire vid_de = tp_de_in;
-  wire vid_hs = tp_hs_in;
-  wire vid_vs = tp_vs_in;
+  wire [7:0] vid_r = chip_on_d1 ? 8'hFF : 8'h00;
+  wire [7:0] vid_g = chip_on_d1 ? 8'hFF : 8'h00;
+  wire [7:0] vid_b = chip_on_d1 ? 8'hFF : 8'h00;
+  wire vid_de = vid_de_d1;
+  wire vid_hs = vid_hs_d1;
+  wire vid_vs = vid_vs_d1;
+
+  // Final output register stage to improve timing into the DVI transmitter.
+  reg [7:0] vid_r_q;
+  reg [7:0] vid_g_q;
+  reg [7:0] vid_b_q;
+  reg vid_de_q;
+  reg vid_hs_q;
+  reg vid_vs_q;
+
+  always @(posedge pix_clk or negedge hdmi4_rst_n) begin
+    if (!hdmi4_rst_n) begin
+      vid_r_q <= 8'h00;
+      vid_g_q <= 8'h00;
+      vid_b_q <= 8'h00;
+      vid_de_q <= 1'b0;
+      vid_hs_q <= 1'b0;
+      vid_vs_q <= 1'b0;
+    end else begin
+      vid_r_q <= vid_r;
+      vid_g_q <= vid_g;
+      vid_b_q <= vid_b;
+      vid_de_q <= vid_de;
+      vid_hs_q <= vid_hs;
+      vid_vs_q <= vid_vs;
+    end
+  end
 
   // ------------------------------------------------------------
   // HDMI output
@@ -512,12 +565,12 @@ module chip8_hdmi_top (
     .pix_clk(pix_clk),
     .pix_clk_x5(serial_clk),
     .reset(~hdmi4_rst_n),
-    .hs(vid_hs),
-    .vs(vid_vs),
-    .de(vid_de),
-    .r(vid_r),
-    .g(vid_g),
-    .b(vid_b),
+    .hs(vid_hs_q),
+    .vs(vid_vs_q),
+    .de(vid_de_q),
+    .r(vid_r_q),
+    .g(vid_g_q),
+    .b(vid_b_q),
     .tmds_clk_p(O_tmds_clk_p),
     .tmds_clk_n(O_tmds_clk_n),
     .tmds_data_p(O_tmds_data_p),

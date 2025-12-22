@@ -145,8 +145,10 @@ module picorv32_soc #(
     .read_data(ui_ram_read_data)
   );
 
-  // Clamp out-of-range reads to blank (shouldn't happen with the 80x45 grid).
-  assign ui_read_data = (ui_read_addr < UI_CELLS[11:0]) ? ui_ram_read_data : UI_BLANK;
+  // UI reads are always expected to be in-range (0..UI_CELLS-1). We clamp the
+  // *address* to 0 above so the RAM never sees an out-of-range value, and we
+  // avoid a combinational output mux here to keep the HDMI pixel path fast.
+  assign ui_read_data = ui_ram_read_data;
 
   // Simple 1-cycle-latency memory responder (like picorv32/testbench_ez.v).
   localparam [31:0] kMmioRegAddr = 32'h6000_0000;

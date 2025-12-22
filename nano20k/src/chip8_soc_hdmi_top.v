@@ -398,6 +398,12 @@ module chip8_soc_hdmi_top (
   assign chip_x = in_chip_region ? (aspect_4_3 ? chip_x_43 : chip_x_sq) : 7'd0;
   assign chip_y = in_chip_region ? (aspect_4_3 ? chip_y_43 : chip_y_sq) : 6'd0;
 
+  // Pipeline CHIP-8 read coordinates by one cycle. This shortens the critical
+  // path through the display RAM read on the 74.25MHz pixel clock.
+  reg [6:0] chip_x_d1;
+  reg [5:0] chip_y_d1;
+  reg in_chip_region_d1;
+
   wire disp_pixel_on;
 
   chip8_display u_display (
@@ -413,8 +419,8 @@ module chip8_soc_hdmi_top (
     .draw_byte(disp_draw_byte),
     .draw_collision(disp_draw_collision),
     .busy(disp_busy),
-    .read_x(chip_x),
-    .read_y(chip_y),
+    .read_x(chip_x_d1),
+    .read_y(chip_y_d1),
     .read_pixel(disp_pixel_on)
   );
 
@@ -569,8 +575,6 @@ module chip8_soc_hdmi_top (
   wire romE_ok = (rom_20e == 8'hD1);
   wire romF_ok = (rom_20f == 8'h0D);
 
-  wire chip_on = tp_de_in && in_chip_region && disp_pixel_on;
-
   wire dbg_any =
       dbg_clear_in || dbg_draw_in ||
       dbg_rom0_in || dbg_rom1_in || dbg_romE_in || dbg_romF_in;
@@ -659,7 +663,6 @@ module chip8_soc_hdmi_top (
   reg [7:0] dbg_r_d1;
   reg [7:0] dbg_g_d1;
   reg [7:0] dbg_b_d1;
-  reg chip_on_d1;
 
   always @(posedge pix_clk or negedge hdmi4_rst_n) begin
     if (!hdmi4_rst_n) begin
@@ -675,7 +678,9 @@ module chip8_soc_hdmi_top (
       dbg_r_d1 <= 8'h00;
       dbg_g_d1 <= 8'h00;
       dbg_b_d1 <= 8'h00;
-      chip_on_d1 <= 1'b0;
+      chip_x_d1 <= 7'd0;
+      chip_y_d1 <= 6'd0;
+      in_chip_region_d1 <= 1'b0;
     end else begin
       ui_font_x_d1 <= active_x[3:1];
       ui_font_y_d1 <= active_y[3:1];
@@ -689,7 +694,9 @@ module chip8_soc_hdmi_top (
       dbg_r_d1 <= dbg_r;
       dbg_g_d1 <= dbg_g;
       dbg_b_d1 <= dbg_b;
-      chip_on_d1 <= chip_on;
+      chip_x_d1 <= chip_x;
+      chip_y_d1 <= chip_y;
+      in_chip_region_d1 <= in_chip_region;
     end
   end
 
@@ -724,6 +731,12 @@ module chip8_soc_hdmi_top (
   wire ui_glyph_bit = font_bit_from_row(ui_font_bits, ui_font_x_d1);
   wire ui_pixel_active = ui_enable_d1 && vid_de_d1 && (ui_invert ? 1'b1 : ui_glyph_bit);
 
+  // CHIP-8 pixel pipeline:
+  // - (chip_x, chip_y, in_chip_region, tp_de_in) are captured into *_d1 above.
+  // - u_display reads using (chip_x_d1, chip_y_d1).
+  // So `disp_pixel_on` is aligned with the other *_d1 signals.
+  wire chip_on_d1 = vid_de_d1 && in_chip_region_d1 && disp_pixel_on;
+
   // UI colors:
   // - Normal text: light blue (stands out against CHIP-8 white pixels).
   // - Inverted cells (cursor): dark blue background + white text.
@@ -745,18 +758,45 @@ module chip8_soc_hdmi_top (
   wire vid_hs = vid_hs_d1;
   wire vid_vs = vid_vs_d1;
 
+  // Final output register stage. This shortens the critical path into the DVI
+  // transmitter's internal input registers, improving timing closure.
+  reg [7:0] vid_r_q;
+  reg [7:0] vid_g_q;
+  reg [7:0] vid_b_q;
+  reg vid_de_q;
+  reg vid_hs_q;
+  reg vid_vs_q;
+
+  always @(posedge pix_clk or negedge hdmi4_rst_n) begin
+    if (!hdmi4_rst_n) begin
+      vid_r_q <= 8'h00;
+      vid_g_q <= 8'h00;
+      vid_b_q <= 8'h00;
+      vid_de_q <= 1'b0;
+      vid_hs_q <= 1'b0;
+      vid_vs_q <= 1'b0;
+    end else begin
+      vid_r_q <= vid_r;
+      vid_g_q <= vid_g;
+      vid_b_q <= vid_b;
+      vid_de_q <= vid_de;
+      vid_hs_q <= vid_hs;
+      vid_vs_q <= vid_vs;
+    end
+  end
+
   // ------------------------------------------------------------
   // HDMI output
   dvi_tx_open u_dvi (
     .pix_clk(pix_clk),
     .pix_clk_x5(serial_clk),
     .reset(~hdmi4_rst_n),
-    .hs(vid_hs),
-    .vs(vid_vs),
-    .de(vid_de),
-    .r(vid_r),
-    .g(vid_g),
-    .b(vid_b),
+    .hs(vid_hs_q),
+    .vs(vid_vs_q),
+    .de(vid_de_q),
+    .r(vid_r_q),
+    .g(vid_g_q),
+    .b(vid_b_q),
     .tmds_clk_p(O_tmds_clk_p),
     .tmds_clk_n(O_tmds_clk_n),
     .tmds_data_p(O_tmds_data_p),
