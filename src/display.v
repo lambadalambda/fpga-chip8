@@ -44,16 +44,27 @@ module chip8_display(
   localparam [2:0] OP_SCROLL_DOWN = 3'd2;
   localparam [2:0] OP_SCROLL_LEFT = 3'd3;
   localparam [2:0] OP_SCROLL_RIGHT= 3'd4;
+  localparam [2:0] OP_DRAW        = 3'd5;
+  localparam [2:0] OP_DRAW_COMMIT = 3'd6;
 
   reg [2:0] op;
   reg [6:0] op_row;
   reg [3:0] op_n;
   reg op_hires;
   reg clear_phase_hires;
+  reg [6:0] draw_x_latched;
+  reg [7:0] draw_byte_latched;
+  reg [2:0] draw_bit;
+  reg draw_collision_acc;
+  reg [127:0] draw_buf;
+  reg [63:0] draw_mask_lo;
+  reg [127:0] draw_mask_hi;
 
   always @(posedge clk) begin
-    // Default: no collision unless we explicitly draw this cycle.
-    draw_collision <= 1'b0;
+    // `draw_collision` is treated like a small "result register" for the most
+    // recent draw-byte operation. We clear it when starting a new display op,
+    // and set it when the draw finishes. This makes it easy for the CPU to
+    // sample without needing to catch a 1-cycle pulse.
 
     if (busy) begin
       case (op)
@@ -145,6 +156,56 @@ module chip8_display(
           end
         end
 
+        OP_DRAW: begin
+          reg [127:0] buf_next;
+          reg collision_bit;
+          reg collision_next;
+          reg [127:0] mask;
+
+          buf_next = draw_buf;
+          collision_bit = 1'b0;
+
+          // Process one sprite bit per clock (8 clocks per sprite byte).
+          if (draw_byte_latched[7 - draw_bit]) begin
+            mask = op_hires ? draw_mask_hi : {64'd0, draw_mask_lo};
+            collision_bit = |(buf_next & mask);
+            buf_next = buf_next ^ mask;
+          end else begin
+            mask = op_hires ? draw_mask_hi : {64'd0, draw_mask_lo};
+          end
+
+          collision_next = draw_collision_acc | collision_bit;
+
+          draw_buf <= buf_next;
+          draw_collision_acc <= collision_next;
+
+          if (op_hires) begin
+            // Rotate right by 1 (LSB wraps to MSB) to implement X wrapping.
+            draw_mask_hi <= {draw_mask_hi[0], draw_mask_hi[127:1]};
+          end else begin
+            draw_mask_lo <= {draw_mask_lo[0], draw_mask_lo[63:1]};
+          end
+
+          if (draw_bit == 3'd7) begin
+            // Commit in a separate cycle so the wide row write only depends on
+            // registered data (`draw_buf`), helping timing.
+            op <= OP_DRAW_COMMIT;
+          end else begin
+            draw_bit <= draw_bit + 3'd1;
+          end
+        end
+
+        OP_DRAW_COMMIT: begin
+          if (op_hires) begin
+            hi_rows[op_row[5:0]] <= draw_buf;
+          end else begin
+            rows[op_row[4:0]] <= draw_buf[63:0];
+          end
+          draw_collision <= draw_collision_acc;
+          busy <= 1'b0;
+          op <= OP_NONE;
+        end
+
         default: begin
           busy <= 1'b0;
           op <= OP_NONE;
@@ -156,11 +217,13 @@ module chip8_display(
       op <= OP_CLEAR;
       op_row <= 7'd0;
       clear_phase_hires <= 1'b0;
+      draw_collision <= 1'b0;
     end else if (scroll_we) begin
       // Start a multi-cycle scroll.
       op_hires <= hires;
       op_n <= scroll_n;
       busy <= 1'b1;
+      draw_collision <= 1'b0;
 
       if (scroll_dir == 2'd0) begin
         op <= OP_SCROLL_DOWN;
@@ -176,55 +239,27 @@ module chip8_display(
         op <= OP_NONE;
       end
     end else if (draw_we) begin
-      reg collision_next;
-      integer b;
+      // Start a multi-cycle draw (8 clocks per sprite byte). This keeps the
+      // per-cycle combinational logic small, helping timing on the 74.25MHz
+      // pixel clock.
+      busy <= 1'b1;
+      op <= OP_DRAW;
+      op_hires <= hires;
+      op_row <= {1'b0, draw_y};
 
-      collision_next = 0;
-
+      draw_x_latched <= draw_x;
+      draw_byte_latched <= draw_byte;
+      draw_bit <= 3'd0;
+      draw_collision_acc <= 1'b0;
+      draw_buf <= hires ? hi_rows[draw_y] : {64'd0, rows[draw_y[4:0]]};
       if (hires) begin
-        reg [127:0] new_row;
-        reg [7:0] x_sum;
-        reg [6:0] x_eff;
-        reg [6:0] bit_pos;
-        reg [127:0] mask;
-
-        new_row = hi_rows[draw_y];
-        for(b = 0; b < 8; b = b + 1) begin
-          if(draw_byte[7 - b]) begin
-            x_sum = {1'b0, draw_x} + b[7:0];
-            x_eff = x_sum[6:0];
-            bit_pos = 7'd127 - x_eff;
-            mask = 128'h1 << bit_pos;
-            if(new_row[bit_pos]) begin
-              collision_next = 1'b1;
-            end
-            new_row = new_row ^ mask;
-          end
-        end
-        hi_rows[draw_y] <= new_row;
+        draw_mask_hi <= 128'h1 << (7'd127 - draw_x);
+        draw_mask_lo <= 64'd0;
       end else begin
-        reg [63:0] new_row;
-        reg [6:0] x_sum;
-        reg [5:0] x_eff;
-        reg [5:0] bit_pos;
-        reg [63:0] mask;
-
-        new_row = rows[draw_y[4:0]];
-        for(b = 0; b < 8; b = b + 1) begin
-          if(draw_byte[7 - b]) begin
-            x_sum = {1'b0, draw_x[5:0]} + b[6:0];
-            x_eff = x_sum[5:0];
-            bit_pos = 6'd63 - x_eff;
-            mask = 64'h1 << bit_pos;
-            if(new_row[bit_pos]) begin
-              collision_next = 1'b1;
-            end
-            new_row = new_row ^ mask;
-          end
-        end
-        rows[draw_y[4:0]] <= new_row;
+        draw_mask_hi <= 128'd0;
+        draw_mask_lo <= 64'h1 << (6'd63 - draw_x[5:0]);
       end
-      draw_collision <= collision_next;
+      draw_collision <= 1'b0;
     end
   end
 

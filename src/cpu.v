@@ -83,6 +83,9 @@ module cpu (
   // instruction fetch until `disp_busy` goes low, then continue at pc_after.
   reg disp_wait_active;
   reg disp_wait_seen_busy;
+  // Each sprite-byte draw is now also a multi-cycle display operation.
+  // This flag is used by the draw FSM to wait for display busy to assert/deassert.
+  reg draw_wait_seen_busy;
 
   // Fx55 (store V0..Vx) bookkeeping.
   reg [11:0] store_base;
@@ -103,6 +106,10 @@ module cpu (
   // Fx0A (wait for key) bookkeeping.
   reg [3:0] wait_key_x;
 
+  // Fx75/Fx85 (Super-CHIP flags) bookkeeping.
+  reg [2:0] flags_idx;
+  reg [2:0] flags_limit;
+
   // ------------------------------------------------------------
   // State machine
   //
@@ -115,35 +122,37 @@ module cpu (
   //   FETCH_LO_LATCH     instr = {hi, mem_read}
   //   EXEC               decode/execute
   //
-  localparam ST_FETCH_HI_WAIT  = 4'd0;
-  localparam ST_FETCH_HI_LATCH = 4'd1;
-  localparam ST_FETCH_LO_WAIT  = 4'd2;
-  localparam ST_FETCH_LO_LATCH = 4'd3;
-  localparam ST_EXEC           = 4'd4;
+  localparam [4:0] ST_FETCH_HI_WAIT  = 5'd0;
+  localparam [4:0] ST_FETCH_HI_LATCH = 5'd1;
+  localparam [4:0] ST_FETCH_LO_WAIT  = 5'd2;
+  localparam [4:0] ST_FETCH_LO_LATCH = 5'd3;
+  localparam [4:0] ST_EXEC           = 5'd4;
 
   // Sprite draw (DXYN) is a mini-FSM because it touches RAM and the display.
-  localparam ST_DRAW_MEM_WAIT  = 4'd5;
-  localparam ST_DRAW_ISSUE     = 4'd6;  // drive disp_* signals (display acts next cycle)
-  localparam ST_DRAW_WAIT      = 4'd7;  // display performs XOR + sets collision flag
-  localparam ST_DRAW_CAPTURE   = 4'd8;  // CPU reads collision + advances to next row
-  localparam ST_WAIT_VBLANK    = 4'd9;
+  localparam [4:0] ST_DRAW_MEM_WAIT  = 5'd5;
+  localparam [4:0] ST_DRAW_ISSUE     = 5'd6;  // drive disp_* signals (display acts next cycle)
+  localparam [4:0] ST_DRAW_WAIT      = 5'd7;  // display performs XOR + sets collision flag
+  localparam [4:0] ST_DRAW_CAPTURE   = 5'd8;  // CPU reads collision + advances to next row
+  localparam [4:0] ST_WAIT_VBLANK    = 5'd9;
 
   // Register load/store opcodes.
-  localparam ST_STORE_REGS     = 4'd10; // Fx55
-  localparam ST_LOAD_WAIT      = 4'd11; // Fx65: wait for mem_read
-  localparam ST_LOAD_LATCH     = 4'd12; // Fx65: latch mem_read into V[x]
-  localparam ST_STORE_BCD      = 4'd13; // Fx33
+  localparam [4:0] ST_STORE_REGS     = 5'd10; // Fx55
+  localparam [4:0] ST_LOAD_WAIT      = 5'd11; // Fx65: wait for mem_read
+  localparam [4:0] ST_LOAD_LATCH     = 5'd12; // Fx65: latch mem_read into V[x]
+  localparam [4:0] ST_STORE_BCD      = 5'd13; // Fx33
 
   // Key wait opcode.
-  localparam ST_WAIT_KEY       = 4'd14; // Fx0A
-  localparam ST_HALT           = 4'd15; // 00FD (SCHIP): exit interpreter
+  localparam [4:0] ST_WAIT_KEY       = 5'd14; // Fx0A
+  localparam [4:0] ST_HALT           = 5'd15; // 00FD (SCHIP): exit interpreter
+  localparam [4:0] ST_FLAGS_STORE    = 5'd16; // Fx75 (Super-CHIP): saveflags
+  localparam [4:0] ST_FLAGS_LOAD     = 5'd17; // Fx85 (Super-CHIP): loadflags
 
   // CHIP-8 font sprites (digits 0..F) live in RAM at 0x050 (see src/memory.v).
   localparam [11:0] FONT_BASE = 12'h050;
   localparam [11:0] BIG_FONT_BASE = 12'h0A0;  // Super-CHIP big font (8x10)
 
-  reg [3:0] state;
-  reg [3:0] state_next;
+  reg [4:0] state;
+  reg [4:0] state_next;
 
   reg [15:0] instr;
   reg [15:0] instr_next;
@@ -177,6 +186,7 @@ module cpu (
   reg [11:0] pc_after_next;
   reg         disp_wait_active_next;
   reg         disp_wait_seen_busy_next;
+  reg         draw_wait_seen_busy_next;
 
   reg [11:0] store_base_next;
   reg [4:0]  store_x_next;
@@ -192,6 +202,8 @@ module cpu (
   reg [7:0]  bcd_ones_next;
 
   reg [3:0]  wait_key_x_next;
+  reg [2:0]  flags_idx_next;
+  reg [2:0]  flags_limit_next;
 
   // Outputs are also registered; compute next values here.
   reg [11:0] mem_addr_next;
@@ -222,10 +234,10 @@ module cpu (
   reg [3:0]  stack_waddr;
   reg [11:0] stack_wdata;
 
-  // Fx75/Fx85 (SCHIP flags) control.
-  reg        flags_store;
-  reg        flags_load;
-  reg [2:0]  flags_limit;
+  // Flags write port (for Fx75 saveflags).
+  reg        flags_we;
+  reg [2:0]  flags_waddr;
+  reg [7:0]  flags_wdata;
 
   // ------------------------------------------------------------
   // Combinational block ("always @*"):
@@ -326,6 +338,7 @@ module cpu (
     pc_after_next = pc_after;
     disp_wait_active_next = disp_wait_active;
     disp_wait_seen_busy_next = disp_wait_seen_busy;
+    draw_wait_seen_busy_next = draw_wait_seen_busy;
 
     store_base_next = store_base;
     store_x_next = store_x;
@@ -341,6 +354,8 @@ module cpu (
     bcd_ones_next = bcd_ones;
 
     wait_key_x_next = wait_key_x;
+    flags_idx_next = flags_idx;
+    flags_limit_next = flags_limit;
 
     // Outputs default to "inactive pulses".
     mem_addr_next = mem_addr;
@@ -372,9 +387,9 @@ module cpu (
     stack_waddr = 4'd0;
     stack_wdata = 12'd0;
 
-    flags_store = 1'b0;
-    flags_load = 1'b0;
-    flags_limit = 3'd0;
+    flags_we = 1'b0;
+    flags_waddr = 3'd0;
+    flags_wdata = 8'd0;
 
     case (state)
       // ----------------------------
@@ -803,12 +818,20 @@ module cpu (
               advance_pc = 1'b0;
             end else if (kk == 8'h75) begin
               // Fx75: Store V0..Vx in flags (Super-CHIP).
-              flags_store = 1'b1;
-              flags_limit = x[3] ? 3'd7 : x[2:0];
+              // Implemented as a small multi-cycle copy loop to keep timing
+              // manageable on the 74.25MHz pixel clock.
+              flags_limit_next = x[3] ? 3'd7 : x[2:0];
+              flags_idx_next = 3'd0;
+              pc_after_next = pc_target;
+              state_next = ST_FLAGS_STORE;
+              advance_pc = 1'b0;
             end else if (kk == 8'h85) begin
               // Fx85: Load V0..Vx from flags (Super-CHIP).
-              flags_load = 1'b1;
-              flags_limit = x[3] ? 3'd7 : x[2:0];
+              flags_limit_next = x[3] ? 3'd7 : x[2:0];
+              flags_idx_next = 3'd0;
+              pc_after_next = pc_target;
+              state_next = ST_FLAGS_LOAD;
+              advance_pc = 1'b0;
             end
           end
 
@@ -822,6 +845,39 @@ module cpu (
             mem_addr_next = pc_target;
             state_next = ST_FETCH_HI_WAIT;
           end
+        end
+      end
+
+      // ----------------------------
+      // Fx75/Fx85 flags copy loop (Super-CHIP).
+      ST_FLAGS_STORE: begin
+        // Copy one register per cycle.
+        flags_we = 1'b1;
+        flags_waddr = flags_idx;
+        flags_wdata = V[{1'b0, flags_idx}];
+
+        if (flags_idx == flags_limit) begin
+          PC_next = pc_after;
+          mem_addr_next = pc_after;
+          state_next = ST_FETCH_HI_WAIT;
+        end else begin
+          flags_idx_next = flags_idx + 3'd1;
+          state_next = ST_FLAGS_STORE;
+        end
+      end
+
+      ST_FLAGS_LOAD: begin
+        v_we_a = 1'b1;
+        v_waddr_a = {1'b0, flags_idx};
+        v_wdata_a = flags[flags_idx];
+
+        if (flags_idx == flags_limit) begin
+          PC_next = pc_after;
+          mem_addr_next = pc_after;
+          state_next = ST_FETCH_HI_WAIT;
+        end else begin
+          flags_idx_next = flags_idx + 3'd1;
+          state_next = ST_FLAGS_LOAD;
         end
       end
 
@@ -847,12 +903,19 @@ module cpu (
         // Y wrap (32 in lores, 64 in hires) happens in the display module.
         disp_draw_y_next = draw_y + {1'd0, draw_row};
         disp_draw_byte_next = mem_read;
+        draw_wait_seen_busy_next = 1'b0;
         state_next = ST_DRAW_WAIT;
       end
 
       ST_DRAW_WAIT: begin
-        // Display performs XOR write + updates disp_draw_collision this cycle.
-        state_next = ST_DRAW_CAPTURE;
+        // Display draw is multi-cycle; wait for busy to assert and then deassert.
+        if (!draw_wait_seen_busy) begin
+          if (disp_busy) begin
+            draw_wait_seen_busy_next = 1'b1;
+          end
+        end else if (!disp_busy) begin
+          state_next = ST_DRAW_CAPTURE;
+        end
       end
 
       ST_DRAW_CAPTURE: begin
@@ -1033,6 +1096,7 @@ module cpu (
       pc_after <= 12'h200;
       disp_wait_active <= 1'b1;
       disp_wait_seen_busy <= 1'b0;
+      draw_wait_seen_busy <= 1'b0;
 
       store_base <= 12'd0;
       store_x <= 5'd0;
@@ -1048,6 +1112,8 @@ module cpu (
       bcd_ones <= 8'd0;
 
       wait_key_x <= 4'd0;
+      flags_idx <= 3'd0;
+      flags_limit <= 3'd0;
 
       for (ri = 0; ri < 16; ri = ri + 1) begin
         V[ri] <= 8'd0;
@@ -1081,6 +1147,7 @@ module cpu (
       pc_after <= pc_after_next;
       disp_wait_active <= disp_wait_active_next;
       disp_wait_seen_busy <= disp_wait_seen_busy_next;
+      draw_wait_seen_busy <= draw_wait_seen_busy_next;
 
       store_base <= store_base_next;
       store_x <= store_x_next;
@@ -1096,6 +1163,8 @@ module cpu (
       bcd_ones <= bcd_ones_next;
 
       wait_key_x <= wait_key_x_next;
+      flags_idx <= flags_idx_next;
+      flags_limit <= flags_limit_next;
 
       // Commit outputs.
       mem_addr <= mem_addr_next;
@@ -1125,19 +1194,8 @@ module cpu (
         V[v_waddr_b] <= v_wdata_b;
       end
 
-      if (flags_store) begin
-        for (ri = 0; ri < 8; ri = ri + 1) begin
-          if (ri <= flags_limit) begin
-            flags[ri] <= V[ri];
-          end
-        end
-      end
-      if (flags_load) begin
-        for (ri = 0; ri < 8; ri = ri + 1) begin
-          if (ri <= flags_limit) begin
-            V[ri] <= flags[ri];
-          end
-        end
+      if (flags_we) begin
+        flags[flags_waddr] <= flags_wdata;
       end
     end
   end
