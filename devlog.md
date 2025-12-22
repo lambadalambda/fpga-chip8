@@ -558,3 +558,124 @@ The fix was to make the display operations FPGA‑friendly:
 - `make test` passes (Verilator + cocotb).
 - `make nano20k_soc` succeeds again and generates a bitstream.
 - The display-only synthesis harness dropped from ~280k LUTs to ~2.6k LUTs.
+
+---
+
+## Timing closure: why “it works in sim” but the FPGA shows only a border
+
+## Symptom
+
+At one point the Tang Nano 20K HDMI build would only show a basic border / “some signal”, but:
+
+- the menu overlay wouldn’t appear, and/or
+- CHIP‑8 ROMs wouldn’t run (stuck at the “pick platform” screen, no progress), and
+- LEDs would still blink / react (so *something* was alive).
+
+In simulation everything looked fine.
+
+This kind of symptom is extremely common when moving from simulation to real FPGA hardware:
+
+- **Simulation** assumes wires settle instantly and ignores real routing delays.
+- **Hardware** has real delays, and if a path is too slow, flip‑flops can sample the *wrong* value.
+  That can produce behavior that looks like “random corruption” or “it’s stuck”.
+
+## What we expected
+
+The `nano20k_soc` build runs a 720p60 HDMI/DVI output:
+
+- pixel clock (`tmds_clk` in timing reports) ≈ 74.25 MHz → period ≈ 13.468 ns
+- the CHIP‑8 core, display module, and PicoRV32 SoC were all running on that same clock
+
+That means **every register→logic→register path** in those modules must fit inside ~13.5 ns.
+
+## How we diagnosed it
+
+The key is the *timing report*, not the RTL.
+
+After building (`make nano20k_soc`), Gowin writes a report here:
+
+- `build/nano20k_soc/impl/pnr/chip8_nano20k_soc_tr_content.html`
+
+The two numbers to look for:
+
+- **TNS** (Total Negative Slack): total amount of “lateness” across all failing endpoints.
+- **WNS** (Worst Negative Slack): the single worst slack value (how far over the limit the worst path is).
+
+If either is negative on the 74.25 MHz clock, you should treat the hardware behavior as *undefined*.
+
+## The likely root cause
+
+The design had accumulated several long combinational paths in the 74.25 MHz domain:
+
+1. **HDMI pixel datapath too wide/too deep**
+   - `(active_x, active_y)` → UI address math → UI tile RAM → font ROM → RGB mux → DVI input regs
+   - `(active_x, active_y)` → CHIP‑8 coordinate mapping → framebuffer read → RGB mux → DVI input regs
+
+2. **Display operations updating wide registers**
+   - even after making clear/scroll multi‑cycle, the framebuffer is still wide (64‑bit / 128‑bit rows)
+   - “read/modify/write” of a wide row in one cycle can be timing‑tight at 74.25 MHz
+
+3. **A subtle “fast path” back into the pixel domain**
+   - `soc/picorv32_soc.v` had an output clamp mux on `ui_read_data` based on the *current* `ui_read_addr`
+   - even though the tile RAM itself is synchronous, that extra mux reintroduced a same‑cycle dependency
+     from pixel counters → `ui_read_addr` → `ui_read_data` → RGB
+
+Any one of these can push WNS negative and break hardware while still looking perfect in simulation.
+
+## What we changed (fixes)
+
+### 1) Pipeline the CHIP‑8 read coordinates and the HDMI pixel outputs
+
+In `nano20k/src/chip8_soc_hdmi_top.v` (and `nano20k/src/chip8_hdmi_top.v`):
+
+- capture `(chip_x, chip_y, in_chip_region)` into `*_d1` registers
+- feed the display read port from those pipelined coordinates
+- add a final output register stage (`vid_*_q`) before the DVI transmitter
+
+This breaks a very long “pixel math → framebuffer read → RGB mux → DVI regs” path.
+
+### 2) Make sprite drawing FPGA‑friendly (small per‑cycle logic)
+
+In `src/display.v`:
+
+- `DXYN` draw is a multi‑cycle operation:
+  - **one sprite bit per clock** (8 clocks per byte), plus a final commit cycle
+- avoid expensive per‑cycle arithmetic and variable shifts:
+  - precompute a one‑hot mask at draw start
+  - rotate that mask right each cycle to implement X wrapping
+- treat `draw_collision` as a held “result register” instead of a 1‑cycle pulse
+  - makes CPU sampling robust and avoids “missed pulse” timing edges
+
+### 3) Remove the combinational UI output clamp mux
+
+In `soc/picorv32_soc.v`:
+
+- `ui_read_addr` is already clamped on the *address* side into the tile RAM
+- the output clamp was removed so `ui_read_data` only depends on the registered RAM output
+
+This eliminates a big “pixel counters → compare/mux → UI data” fast path.
+
+### 4) Make SCHIP flags (Fx75/Fx85) multi‑cycle to reduce fanout
+
+In `src/cpu.v`:
+
+- Fx75/Fx85 now copy one register per cycle
+- this removes a synthesis‑unrolled loop that tried to update multiple `V[]` registers in one clock
+
+This change is primarily for timing/robustness; CHIP‑8 doesn’t specify cycle counts for opcodes.
+
+## Results
+
+After these changes:
+
+- `make test` still passes (cocotb regression)
+- `make nano20k_soc` builds successfully
+- timing analysis reports **TNS = 0** (no violations)
+- WNS is now small but **positive** (tight at 74.25 MHz, but not failing)
+
+If we ever need more margin (e.g., different boards/temperatures), the next architectural step would be:
+
+- run the CHIP‑8 core on a slower system clock, and
+- store the framebuffer in true block RAM with a clean read pipeline for HDMI
+
+That’s a bigger refactor, but it’s the “textbook” way to avoid tight timing when you have a video pixel clock.
