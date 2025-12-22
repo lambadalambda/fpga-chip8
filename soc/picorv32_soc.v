@@ -41,7 +41,13 @@ module picorv32_soc #(
   output reg        dbg_mmio_write_seen,
   output reg        dbg_ui_write_seen,
   output reg        dbg_ifetch0_seen,
-  output reg [31:0] dbg_ifetch0_data
+  output reg [31:0] dbg_ifetch0_data,
+  output reg        dbg_ifetch1_seen,
+  output reg [31:0] dbg_ifetch1_data,
+  output reg        dbg_ifetch2_seen,
+  output reg [31:0] dbg_ifetch2_data,
+  output reg        dbg_ifetch3_seen,
+  output reg [31:0] dbg_ifetch3_data
 );
 
   // PicoRV32 memory bus.
@@ -175,6 +181,11 @@ module picorv32_soc #(
       (mem_addr >= kUiTileBase) && (mem_addr < kUiTileEnd) &&
       (mem_wstrb != 4'b0000);
 
+  // Synchronous RAMs (DPB) return data one cycle after the address is presented.
+  // To satisfy PicoRV32's "mem_rdata valid when mem_ready is high", we insert
+  // a one-cycle wait state for RAM reads. Writes can be acknowledged immediately.
+  reg mem_ram_pending;
+
   // ------------------------------------------------------------
   // Button input handling
   // buttons[0] = S1 (select), buttons[1] = S2 (next)
@@ -207,13 +218,10 @@ module picorv32_soc #(
   reg [7:0] sd_spi_rx_shift;
   reg [2:0] sd_spi_bit;
 
-  // Debug: latch the first instruction word fetched from address 0.
-  // This helps confirm that firmware initialization (INIT RAM) worked on FPGA.
-  reg dbg_ifetch0_pending;
-
   always @(posedge clk) begin
     if (!resetn) begin
       mem_ready <= 1'b0;
+      mem_ram_pending <= 1'b0;
       mmio_rdata <= 32'h0000_0000;
       mmio_reg <= 32'h0000_0000;
       chip8_mem_we <= 1'b0;
@@ -244,7 +252,12 @@ module picorv32_soc #(
       dbg_ui_write_seen <= 1'b0;
       dbg_ifetch0_seen <= 1'b0;
       dbg_ifetch0_data <= 32'h0000_0000;
-      dbg_ifetch0_pending <= 1'b0;
+      dbg_ifetch1_seen <= 1'b0;
+      dbg_ifetch1_data <= 32'h0000_0000;
+      dbg_ifetch2_seen <= 1'b0;
+      dbg_ifetch2_data <= 32'h0000_0000;
+      dbg_ifetch3_seen <= 1'b0;
+      dbg_ifetch3_data <= 32'h0000_0000;
     end else begin
       mem_ready <= 1'b0;
       mmio_rdata <= 32'h0000_0000;
@@ -280,10 +293,20 @@ module picorv32_soc #(
         end
       end
 
-      if (mem_valid && !mem_ready) begin
+      // Complete any pending RAM read (1-cycle latency).
+      if (mem_ram_pending) begin
+        mem_ready <= 1'b1;
+        mem_ram_pending <= 1'b0;
+      end else if (mem_valid && !mem_ready) begin
         // RAM/ROM region.
         if (mem_ram_region) begin
-          mem_ready <= 1'b1;
+          if (mem_wstrb != 4'b0000) begin
+            // Writes can be acknowledged immediately.
+            mem_ready <= 1'b1;
+          end else begin
+            // Reads: wait one cycle for the DPB output to update.
+            mem_ram_pending <= 1'b1;
+          end
         end
         // MMIO: single debug register at 0x6000_0000.
         else if (mem_addr == kMmioRegAddr) begin
@@ -391,17 +414,38 @@ module picorv32_soc #(
       end
 
       // Instruction-fetch debug capture.
-      // Detect the first instruction fetch at address 0 and capture the word one
-      // cycle later (when mem_ram_rdata has been updated by u_mem).
-      if (!dbg_ifetch0_seen) begin
-        if (dbg_ifetch0_pending) begin
-          dbg_ifetch0_data <= mem_ram_rdata;
-          dbg_ifetch0_seen <= 1'b1;
-          dbg_ifetch0_pending <= 1'b0;
-        end else if (mem_valid && !mem_ready && mem_ram_region && mem_instr &&
-                     (mem_word_addr == {MEM_ADDR_WIDTH{1'b0}})) begin
-          dbg_ifetch0_pending <= 1'b1;
-        end
+      //
+      // Capture the first few instruction words fetched from addresses 0..3
+      // (word addressed) at the moment the transfer completes (mem_valid &&
+      // mem_ready), matching PicoRV32's timing requirements.
+      if (mem_valid && mem_ready && mem_instr && mem_ram_region) begin
+        case (mem_word_addr)
+          {MEM_ADDR_WIDTH{1'b0}}: begin
+            if (!dbg_ifetch0_seen) begin
+              dbg_ifetch0_seen <= 1'b1;
+              dbg_ifetch0_data <= mem_rdata;
+            end
+          end
+          {{(MEM_ADDR_WIDTH-1){1'b0}}, 1'b1}: begin
+            if (!dbg_ifetch1_seen) begin
+              dbg_ifetch1_seen <= 1'b1;
+              dbg_ifetch1_data <= mem_rdata;
+            end
+          end
+          {{(MEM_ADDR_WIDTH-2){1'b0}}, 2'b10}: begin
+            if (!dbg_ifetch2_seen) begin
+              dbg_ifetch2_seen <= 1'b1;
+              dbg_ifetch2_data <= mem_rdata;
+            end
+          end
+          {{(MEM_ADDR_WIDTH-2){1'b0}}, 2'b11}: begin
+            if (!dbg_ifetch3_seen) begin
+              dbg_ifetch3_seen <= 1'b1;
+              dbg_ifetch3_data <= mem_rdata;
+            end
+          end
+          default: begin end
+        endcase
       end
     end
   end

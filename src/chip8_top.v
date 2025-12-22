@@ -81,6 +81,12 @@ module chip8_top(
   wire soc_dbg_ui_write_seen;
   wire soc_dbg_ifetch0_seen;
   wire [31:0] soc_dbg_ifetch0_data;
+  wire soc_dbg_ifetch1_seen;
+  wire [31:0] soc_dbg_ifetch1_data;
+  wire soc_dbg_ifetch2_seen;
+  wire [31:0] soc_dbg_ifetch2_data;
+  wire soc_dbg_ifetch3_seen;
+  wire [31:0] soc_dbg_ifetch3_data;
 
   picorv32_soc u_soc (
     .clk(clk),
@@ -100,7 +106,13 @@ module chip8_top(
     .dbg_mmio_write_seen(soc_dbg_mmio_write_seen),
     .dbg_ui_write_seen(soc_dbg_ui_write_seen),
     .dbg_ifetch0_seen(soc_dbg_ifetch0_seen),
-    .dbg_ifetch0_data(soc_dbg_ifetch0_data)
+    .dbg_ifetch0_data(soc_dbg_ifetch0_data),
+    .dbg_ifetch1_seen(soc_dbg_ifetch1_seen),
+    .dbg_ifetch1_data(soc_dbg_ifetch1_data),
+    .dbg_ifetch2_seen(soc_dbg_ifetch2_seen),
+    .dbg_ifetch2_data(soc_dbg_ifetch2_data),
+    .dbg_ifetch3_seen(soc_dbg_ifetch3_seen),
+    .dbg_ifetch3_data(soc_dbg_ifetch3_data)
   );
 `endif
 

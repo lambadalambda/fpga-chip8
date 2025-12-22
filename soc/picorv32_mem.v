@@ -105,6 +105,10 @@ module picorv32_mem #(
         .DOB(dob_lo[b]),
         .DIA(write_word[15:0]),
         .DIB({16{gnd}}),
+        // NOTE: For 1024x16 mode, Gowin's BSRAM expects the low address bits to
+        // be set to 2'b11 (see Apicula's DPB16 examples). Without this, the
+        // INIT_RAM mapping (and even plain reads/writes) won't line up with
+        // word addresses.
         .ADA({bank_addr, gnd, gnd, vcc, vcc}),
         .ADB({bank_addr, gnd, gnd, vcc, vcc}),
         .CLKA(clk),
@@ -175,4 +179,3 @@ module picorv32_mem #(
 `endif
 
 endmodule
-

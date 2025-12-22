@@ -734,3 +734,47 @@ If **IF is green but UI is still an outline**, firmware is probably stuck before
 
 - `make test` still passes (cocotb regression)
 - `make nano20k_soc` builds successfully (Gowin synthesis + PNR)
+
+## 2025-12-22: Fix PicoRV32 SoC BRAM read timing (menu boot)
+
+### What changed
+
+1) **Honor synchronous BRAM read latency**
+
+Gowin DPB outputs are registered, so data shows up **one cycle after** the
+address is presented. The PicoRV32 expects `mem_rdata` to be valid *when
+`mem_ready` is asserted*, so we added a one‑cycle wait state for RAM reads:
+
+- `soc/picorv32_soc.v`: new `mem_ram_pending` state; reads are acknowledged on
+  the next cycle, writes still acknowledge immediately.
+
+This fixed the bad IFetch values and allowed the firmware to reach the UI/menu.
+
+2) **Expose the first few IFetch words on screen**
+
+To debug the RAM init mapping, the HDMI overlay now shows:
+
+```
+I0:XXXXXXXX
+I1:XXXXXXXX
+I2:XXXXXXXX
+I3:XXXXXXXX
+```
+
+This made it obvious the core was seeing stale words (shifted by one) and
+confirmed the fix once the values matched the disassembly.
+
+### Why it worked before
+
+Earlier, the PicoRV32 memory was either a simple `reg [31:0]` array or inferred
+LUT RAM, which behaves **combinationally** for reads. In that case the data is
+valid in the same cycle, so acknowledging immediately was fine.
+
+Once we switched firmware storage to DPB (true block RAM), reads became
+synchronous and we had to insert the wait state.
+
+### Verification
+
+- Hardware: `I0..I3` now show `00010117 00010113 00004517 0D850513`, and the
+  menu appears.
+- `make nano20k_soc` builds successfully (Gowin synthesis + PNR)

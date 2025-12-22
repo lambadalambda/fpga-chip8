@@ -129,6 +129,12 @@ module chip8_soc_hdmi_top (
   wire soc_dbg_ui_write_seen;
   wire soc_dbg_ifetch0_seen;
   wire [31:0] soc_dbg_ifetch0_data;
+  wire soc_dbg_ifetch1_seen;
+  wire [31:0] soc_dbg_ifetch1_data;
+  wire soc_dbg_ifetch2_seen;
+  wire [31:0] soc_dbg_ifetch2_data;
+  wire soc_dbg_ifetch3_seen;
+  wire [31:0] soc_dbg_ifetch3_data;
 
   // CHIP-8 framebuffer coordinates (used both for CHIP-8 pixels and the SoC overlay).
   wire [6:0] chip_x;
@@ -212,7 +218,13 @@ module chip8_soc_hdmi_top (
     .dbg_mmio_write_seen(soc_dbg_mmio_write_seen),
     .dbg_ui_write_seen(soc_dbg_ui_write_seen),
     .dbg_ifetch0_seen(soc_dbg_ifetch0_seen),
-    .dbg_ifetch0_data(soc_dbg_ifetch0_data)
+    .dbg_ifetch0_data(soc_dbg_ifetch0_data),
+    .dbg_ifetch1_seen(soc_dbg_ifetch1_seen),
+    .dbg_ifetch1_data(soc_dbg_ifetch1_data),
+    .dbg_ifetch2_seen(soc_dbg_ifetch2_seen),
+    .dbg_ifetch2_data(soc_dbg_ifetch2_data),
+    .dbg_ifetch3_seen(soc_dbg_ifetch3_seen),
+    .dbg_ifetch3_data(soc_dbg_ifetch3_data)
   );
 
   always @(posedge pix_clk or negedge hdmi4_rst_n) begin
@@ -546,6 +558,49 @@ module chip8_soc_hdmi_top (
   localparam [11:0] kDbgSocUiX    = kDbgSocMmioX + kDbgSqSize + kDbgSqGap;
   localparam [11:0] kDbgSocTrapX  = kDbgSocUiX + kDbgSqSize + kDbgSqGap;
 
+  // Debug: show the first few SoC instruction words (addresses 0..3) as hex so
+  // we can spot firmware RAM init/addressing issues on real hardware.
+  //
+  // One line per word (2x scaled 8x8 font -> 16x16 chars):
+  //   I0:XXXXXXXX
+  //   I1:XXXXXXXX
+  //   I2:XXXXXXXX
+  //   I3:XXXXXXXX
+  localparam integer kDbgTextLen = 11;  // 3 prefix + 8 hex digits
+  localparam [11:0] kDbgTextX = kDbgSqX0;
+  localparam [11:0] kDbgTextY = kDbgSqY0 + kDbgSqSize + 12'd4;
+  localparam [11:0] kDbgTextW = kDbgTextLen * 16;
+  localparam [11:0] kDbgTextH = 12'd64;
+
+  function [7:0] hex_ascii;
+    input [3:0] nib;
+    begin
+      if (nib < 4'd10) begin
+        hex_ascii = 8'h30 + nib;  // '0'..'9'
+      end else begin
+        hex_ascii = 8'h41 + (nib - 4'd10);  // 'A'..'F'
+      end
+    end
+  endfunction
+
+  function dbg_font_bit_from_row;
+    input [7:0] row_bits;
+    input [2:0] x;
+    begin
+      case (x)
+        3'd0: dbg_font_bit_from_row = row_bits[7];
+        3'd1: dbg_font_bit_from_row = row_bits[6];
+        3'd2: dbg_font_bit_from_row = row_bits[5];
+        3'd3: dbg_font_bit_from_row = row_bits[4];
+        3'd4: dbg_font_bit_from_row = row_bits[3];
+        3'd5: dbg_font_bit_from_row = row_bits[2];
+        3'd6: dbg_font_bit_from_row = row_bits[1];
+        3'd7: dbg_font_bit_from_row = row_bits[0];
+        default: dbg_font_bit_from_row = 1'b0;
+      endcase
+    end
+  endfunction
+
   function in_sq;
     input [11:0] x;
     input [11:0] y;
@@ -591,6 +646,72 @@ module chip8_soc_hdmi_top (
   wire dbg_soc_ui_in   = tp_de_in && in_sq(active_x, active_y, kDbgSocUiX,   kDbgSqY0);
   wire dbg_soc_trap_in = tp_de_in && in_sq(active_x, active_y, kDbgSocTrapX, kDbgSqY0);
 
+  // Debug text (2x scaled 8x8 font -> 16x16 chars).
+  wire dbg_text_area_in =
+      tp_de_in &&
+      (active_x >= kDbgTextX) && (active_x < (kDbgTextX + kDbgTextW)) &&
+      (active_y >= kDbgTextY) && (active_y < (kDbgTextY + kDbgTextH));
+
+  wire [11:0] dbg_text_x = active_x - kDbgTextX;
+  wire [11:0] dbg_text_y = active_y - kDbgTextY;
+  wire [3:0] dbg_text_char_idx = dbg_text_x[7:4];
+  wire [2:0] dbg_text_font_x = dbg_text_x[3:1];
+  wire [2:0] dbg_text_font_y = dbg_text_y[3:1];
+  wire [1:0] dbg_text_line = dbg_text_y[5:4];
+
+  reg dbg_text_line_seen;
+  reg [31:0] dbg_text_line_word;
+  always @* begin
+    dbg_text_line_seen = 1'b0;
+    dbg_text_line_word = 32'h0000_0000;
+    case (dbg_text_line)
+      2'd0: begin
+        dbg_text_line_seen = soc_dbg_ifetch0_seen;
+        dbg_text_line_word = soc_dbg_ifetch0_data;
+      end
+      2'd1: begin
+        dbg_text_line_seen = soc_dbg_ifetch1_seen;
+        dbg_text_line_word = soc_dbg_ifetch1_data;
+      end
+      2'd2: begin
+        dbg_text_line_seen = soc_dbg_ifetch2_seen;
+        dbg_text_line_word = soc_dbg_ifetch2_data;
+      end
+      2'd3: begin
+        dbg_text_line_seen = soc_dbg_ifetch3_seen;
+        dbg_text_line_word = soc_dbg_ifetch3_data;
+      end
+      default: begin end
+    endcase
+  end
+
+  reg [7:0] dbg_text_char_code;
+  always @* begin
+    dbg_text_char_code = 8'h20;  // ' '
+    case (dbg_text_char_idx)
+      4'd0: dbg_text_char_code = 8'h49;  // 'I'
+      4'd1: dbg_text_char_code = 8'h30 + dbg_text_line;  // '0'..'3'
+      4'd2: dbg_text_char_code = 8'h3A;  // ':'
+      4'd3: dbg_text_char_code = dbg_text_line_seen ? hex_ascii(dbg_text_line_word[31:28]) : 8'h2D;
+      4'd4: dbg_text_char_code = dbg_text_line_seen ? hex_ascii(dbg_text_line_word[27:24]) : 8'h2D;
+      4'd5: dbg_text_char_code = dbg_text_line_seen ? hex_ascii(dbg_text_line_word[23:20]) : 8'h2D;
+      4'd6: dbg_text_char_code = dbg_text_line_seen ? hex_ascii(dbg_text_line_word[19:16]) : 8'h2D;
+      4'd7: dbg_text_char_code = dbg_text_line_seen ? hex_ascii(dbg_text_line_word[15:12]) : 8'h2D;
+      4'd8: dbg_text_char_code = dbg_text_line_seen ? hex_ascii(dbg_text_line_word[11: 8]) : 8'h2D;
+      4'd9: dbg_text_char_code = dbg_text_line_seen ? hex_ascii(dbg_text_line_word[ 7: 4]) : 8'h2D;
+      4'd10: dbg_text_char_code = dbg_text_line_seen ? hex_ascii(dbg_text_line_word[ 3: 0]) : 8'h2D;
+      default: dbg_text_char_code = 8'h20;
+    endcase
+  end
+
+  wire [7:0] dbg_text_row_bits;
+  ui_font8x8 u_dbg_font (
+    .char_code(dbg_text_char_code),
+    .row(dbg_text_font_y),
+    .pixels(dbg_text_row_bits)
+  );
+  wire dbg_text_pixel = dbg_text_area_in && dbg_font_bit_from_row(dbg_text_row_bits, dbg_text_font_x);
+
   wire soc_ifetch0_ok = (soc_dbg_ifetch0_data == 32'h0001_0117);
 
   // Expected bytes for heart_monitor.ch8
@@ -600,6 +721,7 @@ module chip8_soc_hdmi_top (
   wire romF_ok = (rom_20f == 8'h0D);
 
   wire dbg_any =
+      dbg_text_pixel ||
       dbg_clear_in || dbg_draw_in ||
       dbg_rom0_in || dbg_rom1_in || dbg_romE_in || dbg_romF_in ||
       dbg_soc_if_in || dbg_soc_mmio_in || dbg_soc_ui_in || dbg_soc_trap_in;
@@ -630,6 +752,7 @@ module chip8_soc_hdmi_top (
   // Debug square colors.
   // Outline is dim gray; fills are bright.
   wire [7:0] dbg_r =
+      dbg_text_pixel ? 8'hFF :
       dbg_fill_clear ? 8'h00 :
       dbg_fill_draw  ? 8'hFF :
       dbg_fill_soc_ifetch ? (soc_ifetch0_ok ? 8'h00 : 8'hFF) :
@@ -647,6 +770,7 @@ module chip8_soc_hdmi_top (
       dbg_outline ? 8'h40 : 8'h00;
 
   wire [7:0] dbg_g =
+      dbg_text_pixel ? 8'hFF :
       dbg_fill_clear ? 8'hFF :
       dbg_fill_draw  ? 8'h00 :
       dbg_fill_soc_ifetch ? (soc_ifetch0_ok ? 8'hFF : 8'h00) :
@@ -664,6 +788,7 @@ module chip8_soc_hdmi_top (
       dbg_outline ? 8'h40 : 8'h00;
 
   wire [7:0] dbg_b =
+      dbg_text_pixel ? 8'hFF :
       dbg_fill_clear ? 8'hFF :
       dbg_fill_draw  ? 8'hFF :
       dbg_fill_soc_mmio ? 8'hFF :

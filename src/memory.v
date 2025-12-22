@@ -41,6 +41,8 @@ generate
       .DOB(dob0),
       .DIA(write_word),
       .DIB({16{gnd}}),
+      // NOTE: For 1024x16 mode, the low bits must be set to 2'b11 (Apicula's
+      // DPB16 examples). This makes the INIT mapping and addressing line up.
       .ADA({a, gnd, gnd, vcc, vcc}),
       .ADB({a, gnd, gnd, vcc, vcc}),
       .CLKA(clk),
