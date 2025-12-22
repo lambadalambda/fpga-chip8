@@ -1,4 +1,6 @@
-module chip8_soc_hdmi_top (
+module chip8_soc_hdmi_top #(
+  parameter integer DEBUG_OVERLAY = 1
+) (
   input             I_clk,         // 27MHz
   input             I_rst,
   input             I_key,
@@ -511,7 +513,7 @@ module chip8_soc_hdmi_top (
   localparam [11:0] kScreenH = 12'd720;
   localparam [11:0] kBorder  = 12'd4;
 
-  wire border_on = tp_de_in && (
+  wire border_on = DEBUG_OVERLAY && tp_de_in && (
     (active_x < kBorder) ||
     (active_x >= (kScreenW - kBorder)) ||
     (active_y < kBorder) ||
@@ -520,7 +522,7 @@ module chip8_soc_hdmi_top (
 
   // Debug: draw a red border around the CHIP-8 region so we can validate the coordinate mapping.
   localparam [11:0] kChipBorder = 12'd2;
-  wire chip_border_on_sq = tp_de_in && (
+  wire chip_border_on_sq = DEBUG_OVERLAY && tp_de_in && (
     ((active_x >= kSqXStart) && (active_x < kSqXEnd) &&
       ((active_y >= kSqYStart) && (active_y < (kSqYStart + kChipBorder)) ||
        (active_y >= (kSqYEnd - kChipBorder)) && (active_y < kSqYEnd))) ||
@@ -529,7 +531,7 @@ module chip8_soc_hdmi_top (
        (active_x >= (kSqXEnd - kChipBorder)) && (active_x < kSqXEnd)))
   );
 
-  wire chip_border_on_43 = tp_de_in && (
+  wire chip_border_on_43 = DEBUG_OVERLAY && tp_de_in && (
     ((active_x >= k43XStart) && (active_x < k43XEnd) &&
       ((active_y >= k43YStart) && (active_y < (k43YStart + kChipBorder)) ||
        (active_y >= (k43YEnd - kChipBorder)) && (active_y < k43YEnd))) ||
@@ -624,30 +626,31 @@ module chip8_soc_hdmi_top (
     end
   endfunction
 
-  wire dbg_clear_in = tp_de_in && in_sq(active_x, active_y, kDbgClearX, kDbgSqY0);
-  wire dbg_draw_in  = tp_de_in && in_sq(active_x, active_y, kDbgDrawX,  kDbgSqY0);
+  wire dbg_clear_in = DEBUG_OVERLAY && tp_de_in && in_sq(active_x, active_y, kDbgClearX, kDbgSqY0);
+  wire dbg_draw_in  = DEBUG_OVERLAY && tp_de_in && in_sq(active_x, active_y, kDbgDrawX,  kDbgSqY0);
 
   // Debug ROM squares:
   // - filled yellow = byte observed and matches expected
   // - filled red    = byte observed but does not match
   // - outline only  = byte not observed yet
-  wire dbg_rom0_in = tp_de_in && in_sq(active_x, active_y, kDbgRom0X, kDbgSqY0);
-  wire dbg_rom1_in = tp_de_in && in_sq(active_x, active_y, kDbgRom1X, kDbgSqY0);
-  wire dbg_romE_in = tp_de_in && in_sq(active_x, active_y, kDbgRomEX, kDbgSqY0);
-  wire dbg_romF_in = tp_de_in && in_sq(active_x, active_y, kDbgRomFX, kDbgSqY0);
+  wire dbg_rom0_in = DEBUG_OVERLAY && tp_de_in && in_sq(active_x, active_y, kDbgRom0X, kDbgSqY0);
+  wire dbg_rom1_in = DEBUG_OVERLAY && tp_de_in && in_sq(active_x, active_y, kDbgRom1X, kDbgSqY0);
+  wire dbg_romE_in = DEBUG_OVERLAY && tp_de_in && in_sq(active_x, active_y, kDbgRomEX, kDbgSqY0);
+  wire dbg_romF_in = DEBUG_OVERLAY && tp_de_in && in_sq(active_x, active_y, kDbgRomFX, kDbgSqY0);
 
   // SoC bring-up squares:
   // - IF  = first instruction word fetch (green if expected, red if unexpected)
   // - MM  = any MMIO write seen
   // - UI  = any UI tilemap write seen
   // - TR  = SoC trap asserted
-  wire dbg_soc_if_in   = tp_de_in && in_sq(active_x, active_y, kDbgSocIFX,   kDbgSqY0);
-  wire dbg_soc_mmio_in = tp_de_in && in_sq(active_x, active_y, kDbgSocMmioX, kDbgSqY0);
-  wire dbg_soc_ui_in   = tp_de_in && in_sq(active_x, active_y, kDbgSocUiX,   kDbgSqY0);
-  wire dbg_soc_trap_in = tp_de_in && in_sq(active_x, active_y, kDbgSocTrapX, kDbgSqY0);
+  wire dbg_soc_if_in   = DEBUG_OVERLAY && tp_de_in && in_sq(active_x, active_y, kDbgSocIFX,   kDbgSqY0);
+  wire dbg_soc_mmio_in = DEBUG_OVERLAY && tp_de_in && in_sq(active_x, active_y, kDbgSocMmioX, kDbgSqY0);
+  wire dbg_soc_ui_in   = DEBUG_OVERLAY && tp_de_in && in_sq(active_x, active_y, kDbgSocUiX,   kDbgSqY0);
+  wire dbg_soc_trap_in = DEBUG_OVERLAY && tp_de_in && in_sq(active_x, active_y, kDbgSocTrapX, kDbgSqY0);
 
   // Debug text (2x scaled 8x8 font -> 16x16 chars).
   wire dbg_text_area_in =
+      DEBUG_OVERLAY &&
       tp_de_in &&
       (active_x >= kDbgTextX) && (active_x < (kDbgTextX + kDbgTextW)) &&
       (active_y >= kDbgTextY) && (active_y < (kDbgTextY + kDbgTextH));
@@ -726,7 +729,7 @@ module chip8_soc_hdmi_top (
       dbg_rom0_in || dbg_rom1_in || dbg_romE_in || dbg_romF_in ||
       dbg_soc_if_in || dbg_soc_mmio_in || dbg_soc_ui_in || dbg_soc_trap_in;
 
-  wire dbg_outline =
+  wire dbg_outline = DEBUG_OVERLAY && (
       (sq_outline(active_x, active_y, kDbgClearX, kDbgSqY0) ||
        sq_outline(active_x, active_y, kDbgDrawX,  kDbgSqY0) ||
        sq_outline(active_x, active_y, kDbgRom0X,  kDbgSqY0) ||
@@ -736,7 +739,7 @@ module chip8_soc_hdmi_top (
        sq_outline(active_x, active_y, kDbgSocIFX,   kDbgSqY0) ||
        sq_outline(active_x, active_y, kDbgSocMmioX, kDbgSqY0) ||
        sq_outline(active_x, active_y, kDbgSocUiX,   kDbgSqY0) ||
-       sq_outline(active_x, active_y, kDbgSocTrapX, kDbgSqY0));
+       sq_outline(active_x, active_y, kDbgSocTrapX, kDbgSqY0)));
 
   wire dbg_fill_clear = dbg_clear_in && saw_clear;
   wire dbg_fill_draw  = dbg_draw_in  && saw_draw;
