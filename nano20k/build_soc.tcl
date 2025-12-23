@@ -23,6 +23,8 @@ add_file -type verilog [file join $root_dir src/memory.v]
 add_file -type verilog [file join $root_dir picorv32/picorv32.v]
 add_file -type verilog [file join $root_dir soc/picorv32_mem.v]
 add_file -type verilog [file join $root_dir soc/picorv32_soc.v]
+add_file -type verilog [file join $root_dir soc/spi_master.v]
+add_file -type verilog [file join $root_dir soc/uart_tx.v]
 add_file -type verilog [file join $root_dir soc/ui_tile_ram.v]
 add_file -type verilog [file join $root_dir soc/ui_font8x8.v]
 

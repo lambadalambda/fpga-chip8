@@ -11,6 +11,7 @@ BIN       := $(BUILD_DIR)/$(TARGET).bin
 MAP       := $(BUILD_DIR)/$(TARGET).map
 
 FATFS_DIR := ../third_party/fatfs/source
+SD_UART_DEBUG ?= 0
 
 SRCS := \
   src/start.S \
@@ -30,6 +31,7 @@ CFLAGS := \
   -ffunction-sections -fdata-sections \
   -MMD -MP \
   -Wall -Wextra \
+  -DSD_UART_DEBUG=$(SD_UART_DEBUG) \
   -I. -I$(FATFS_DIR)
 
 LDFLAGS := \

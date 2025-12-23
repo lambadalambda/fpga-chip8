@@ -5,6 +5,8 @@ module chip8_soc_hdmi_top #(
   input             I_rst,
   input             I_key,
   input             I_sd_dat0,      // SD DAT0 (MISO in SPI mode)
+  output            O_sd_dat1,      // SD DAT1 (drive high in SPI mode)
+  output            O_sd_dat2,      // SD DAT2 (drive high in SPI mode)
   output      [4:0] O_led,
   output            running,
   output            O_tmds_clk_p,
@@ -13,8 +15,16 @@ module chip8_soc_hdmi_top #(
   output      [2:0] O_tmds_data_n,
   output            O_sd_clk,       // SD CLK (SPI SCK)
   output            O_sd_cmd,       // SD CMD (SPI MOSI)
-  output            O_sd_cs_n       // SD DAT3 (SPI CS, active low)
+  output            O_sd_cs_n,      // SD DAT3 (SPI CS, active low)
+  output            O_uart_tx       // UART TX (debug)
 );
+
+  // In SPI mode, SD DAT1/DAT2 are unused, but they must be high (pulled up)
+  // for reliable operation on some cards/boards.
+  assign O_sd_dat1 = 1'b1;
+  assign O_sd_dat2 = 1'b1;
+
+  // SD DAT3 is used as CS (active low) in SPI mode.
 
   // ------------------------------------------------------------
   // HDMI clocking (from hdmi_example, kept as-is)
@@ -188,14 +198,18 @@ module chip8_soc_hdmi_top #(
 
   // ------------------------------------------------------------
   // Keep the reset low for a few cycles for the same reason as the CHIP-8 CPU.
-  reg [7:0] soc_reset_cnt;
+  // SD cards can take a noticeable amount of time after power-up before they
+  // respond correctly to the SPI init sequence. Hold the SoC in reset longer
+  // so firmware doesn't start poking the SD interface too early.
+  reg [23:0] soc_reset_cnt;
   reg soc_resetn;
   always @(posedge pix_clk or negedge hdmi4_rst_n) begin
     if (!hdmi4_rst_n) begin
-      soc_reset_cnt <= 8'd64;
+      // ~100ms at 74.25 MHz.
+      soc_reset_cnt <= 24'd7425000;
       soc_resetn <= 1'b0;
     end else if (soc_reset_cnt != 0) begin
-      soc_reset_cnt <= soc_reset_cnt - 8'd1;
+      soc_reset_cnt <= soc_reset_cnt - 24'd1;
       soc_resetn <= 1'b0;
     end else begin
       soc_resetn <= 1'b1;
@@ -210,6 +224,7 @@ module chip8_soc_hdmi_top #(
     .sd_cs_n(O_sd_cs_n),
     .sd_clk(O_sd_clk),
     .sd_mosi(O_sd_cmd),
+    .uart_tx(O_uart_tx),
     .trap(soc_trap),
     .mmio_reg(soc_mmio_reg),
     .chip8_mem_we(soc_chip8_mem_we),

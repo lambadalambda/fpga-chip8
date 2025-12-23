@@ -40,6 +40,11 @@ IO_PORT "I_clk" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
 // ---------------------------------------------------------------------------
 // microSD (SPI mode using SDIO pins)
 
+// In SPI mode, DAT2/DAT1 are unused. Drive them high to match many reference
+// designs (and keep the lines in a defined state).
+IO_LOC "O_sd_dat2" 80;
+IO_PORT "O_sd_dat2" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
 // SD DAT3 is used as CS (active low) in SPI mode.
 IO_LOC "O_sd_cs_n" 81;
 IO_PORT "O_sd_cs_n" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
@@ -54,5 +59,15 @@ IO_PORT "O_sd_cmd" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
 
 // SD DAT0 (SPI MISO)
 IO_LOC "I_sd_dat0" 84;
-IO_PORT "I_sd_dat0" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_PORT "I_sd_dat0" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
 
+IO_LOC "O_sd_dat1" 85;
+IO_PORT "O_sd_dat1" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
+// ---------------------------------------------------------------------------
+// UART (debug)
+//
+// Uses the same pins as the Gowin UART example:
+// - TX: pin 69 (connect to a USB-serial adapter RX)
+IO_LOC "O_uart_tx" 69;
+IO_PORT "O_uart_tx" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;

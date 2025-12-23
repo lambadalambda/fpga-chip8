@@ -14,6 +14,10 @@ DSTATUS disk_status(BYTE pdrv) {
 
 DSTATUS disk_initialize(BYTE pdrv) {
   if (pdrv != 0) return STA_NOINIT;
+  // FatFs may call disk_initialize() multiple times (e.g. during f_mount()).
+  // Our SD init sequence is a bit stateful, so avoid re-initializing if the
+  // disk is already marked ready.
+  if (s_status == 0) return 0;
   if (sd_card_init()) {
     s_status = 0;
   } else {

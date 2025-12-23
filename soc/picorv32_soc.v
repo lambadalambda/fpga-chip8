@@ -17,8 +17,9 @@ module picorv32_soc #(
   input      [ 1:0] buttons,
   input             sd_miso,
   output reg        sd_cs_n,
-  output reg        sd_clk,
-  output reg        sd_mosi,
+  output            sd_clk,
+  output            sd_mosi,
+  output            uart_tx,
   output            trap,
   output reg [31:0] mmio_reg,
 
@@ -186,6 +187,12 @@ module picorv32_soc #(
   // a one-cycle wait state for RAM reads. Writes can be acknowledged immediately.
   reg mem_ram_pending;
 
+  // MMIO reads also need one cycle of latency for the same reason: mmio_rdata is
+  // registered in this always block, so if we assert mem_ready in the same cycle
+  // we *compute* mmio_rdata, PicoRV32 will sample the previous value.
+  reg mem_mmio_pending;
+  reg [31:0] mem_mmio_addr;
+
   // ------------------------------------------------------------
   // Button input handling
   // buttons[0] = S1 (select), buttons[1] = S2 (next)
@@ -207,21 +214,93 @@ module picorv32_soc #(
   // ------------------------------------------------------------
   // SD card SPI peripheral (very small MMIO-driven SPI master).
   // SPI mode 0: clock idle low, sample MISO on rising edge.
+  //
+  // Note: We intentionally keep this byte-at-a-time shifter local to the SoC
+  // rather than using a general-purpose SPI IP. It has a very simple contract
+  // with firmware (write a byte, poll busy, read the RX byte), and it has
+  // proven to be robust on the Nano 20K SD-card wiring.
   localparam [31:0] kSdSpiCtrlAddr = 32'h6000_0010;  // bit0: cs_n
   localparam [31:0] kSdSpiXferAddr = 32'h6000_0014;  // write: tx byte, read: rx byte (bit31 busy)
+  localparam [31:0] kUartTxAddr    = 32'h6000_0018;  // write: tx byte, read: bit0 ready, bit1 pending
 
   localparam [15:0] kSdSpiHalfDiv = 16'd200;  // ~74.25MHz / (2*200) ≈ 185kHz
   reg sd_spi_busy;
-  reg [15:0] sd_spi_div_cnt;
-  reg [7:0] sd_spi_tx;
   reg [7:0] sd_spi_rx;
-  reg [7:0] sd_spi_rx_shift;
-  reg [2:0] sd_spi_bit;
+
+  // Use the same SPI master module as the (working) `nestang` project. This
+  // avoids generating SD_SCK and sampling SD_DAT0 on the exact same FPGA clock
+  // edge, which can be too tight after place-and-route.
+  //
+  // SD cards in SPI mode use mode 0 (CPOL=0, CPHA=0).
+  localparam integer kSdSpiMode = 0;
+  // Keep SD SPI slow during initialization (spec: <= 400 kHz until the card
+  // leaves idle). Firmware can be taught to switch faster later if needed.
+  localparam integer kSdSpiHalfDivSlow = 200;
+
+  reg        sd_spi_tx_dv;
+  reg  [7:0] sd_spi_tx_byte;
+  wire       sd_spi_tx_ready;
+  wire [7:0] sd_spi_rx_byte;
+  wire       sd_spi_clk_w;
+  wire       sd_spi_mosi_w;
+
+  // Transfer sequencer: pulse TX_DV when ready, then wait for TX_Ready to go
+  // low (accepted) and high again (done).
+  reg  [1:0] sd_spi_state;
+  reg        sd_spi_tx_ready_d1;
+  localparam [1:0] kSdSpiIdle = 2'd0;
+  localparam [1:0] kSdSpiPulse = 2'd1;
+  localparam [1:0] kSdSpiWaitLow = 2'd2;
+  localparam [1:0] kSdSpiWaitHigh = 2'd3;
+
+  SPI_Master #(
+    .SPI_MODE(kSdSpiMode),
+    .CLKS_PER_HALF_BIT(kSdSpiHalfDivSlow)
+  ) u_sd_spi (
+    .i_Rst_L(resetn),
+    .i_Clk(clk),
+    .i_TX_Byte(sd_spi_tx_byte),
+    .i_TX_DV(sd_spi_tx_dv),
+    .o_TX_Ready(sd_spi_tx_ready),
+    .o_RX_DV(),
+    .o_RX_Byte(sd_spi_rx_byte),
+    .o_SPI_Clk(sd_spi_clk_w),
+    .i_SPI_MISO(sd_miso),
+    .o_SPI_MOSI(sd_spi_mosi_w)
+  );
+
+  assign sd_clk = sd_spi_clk_w;
+  assign sd_mosi = sd_spi_mosi_w;
+
+  // ------------------------------------------------------------
+  // UART TX (debug prints from firmware on real hardware).
+  //
+  // This is intentionally minimal: firmware writes bytes to kUartTxAddr and
+  // polls bit0 (ready) to avoid overruns.
+  reg        uart_pending;
+  reg  [7:0] uart_data;
+  reg        uart_valid;
+  wire       uart_ready;
+
+  uart_tx #(
+    // SoC runs on pix_clk (1280x720@60) which is 74.25 MHz.
+    .CLK_HZ(74250000),
+    .BAUD(115200)
+  ) u_uart_tx (
+    .clk(clk),
+    .resetn(resetn),
+    .data(uart_data),
+    .valid(uart_valid),
+    .ready(uart_ready),
+    .tx(uart_tx)
+  );
 
   always @(posedge clk) begin
     if (!resetn) begin
       mem_ready <= 1'b0;
       mem_ram_pending <= 1'b0;
+      mem_mmio_pending <= 1'b0;
+      mem_mmio_addr <= 32'h0000_0000;
       mmio_rdata <= 32'h0000_0000;
       mmio_reg <= 32'h0000_0000;
       chip8_mem_we <= 1'b0;
@@ -239,14 +318,16 @@ module picorv32_soc #(
       button_events <= 2'b00;
 
       sd_cs_n <= 1'b1;
-      sd_clk <= 1'b0;
-      sd_mosi <= 1'b1;
       sd_spi_busy <= 1'b0;
-      sd_spi_div_cnt <= 16'd0;
-      sd_spi_tx <= 8'hFF;
       sd_spi_rx <= 8'hFF;
-      sd_spi_rx_shift <= 8'h00;
-      sd_spi_bit <= 3'd0;
+      sd_spi_tx_dv <= 1'b0;
+      sd_spi_tx_byte <= 8'hFF;
+      sd_spi_state <= kSdSpiIdle;
+      sd_spi_tx_ready_d1 <= 1'b0;
+
+      uart_pending <= 1'b0;
+      uart_data <= 8'h00;
+      uart_valid <= 1'b0;
 
       dbg_mmio_write_seen <= 1'b0;
       dbg_ui_write_seen <= 1'b0;
@@ -260,43 +341,57 @@ module picorv32_soc #(
       dbg_ifetch3_data <= 32'h0000_0000;
     end else begin
       mem_ready <= 1'b0;
-      mmio_rdata <= 32'h0000_0000;
+      // Keep the last MMIO read value until updated by the next read.
       ui_ram_write_en <= 1'b0;
       chip8_mem_we <= 1'b0;
+      uart_valid <= 1'b0;
+      sd_spi_tx_dv <= 1'b0;
+      sd_spi_tx_ready_d1 <= sd_spi_tx_ready;
 
       btn_s1_sync <= {btn_s1_sync[0], buttons[0]};
       btn_s2_sync <= {btn_s2_sync[0], buttons[1]};
       button_events <= button_read ? 2'b00 : button_events_now;
 
-      // Advance SPI transfer state machine (one half-period per kSdSpiHalfDiv cycles).
-      if (sd_spi_busy) begin
-        if (sd_spi_div_cnt != 0) begin
-          sd_spi_div_cnt <= sd_spi_div_cnt - 16'd1;
-        end else begin
-          sd_spi_div_cnt <= kSdSpiHalfDiv;
-          if (!sd_clk) begin
-            // Rising edge: sample MISO.
-            sd_clk <= 1'b1;
-            sd_spi_rx_shift[sd_spi_bit] <= sd_miso;
-          end else begin
-            // Falling edge: advance to next bit / finish.
-            sd_clk <= 1'b0;
-            if (sd_spi_bit == 3'd0) begin
-              sd_spi_busy <= 1'b0;
-              sd_spi_rx <= sd_spi_rx_shift;
-              sd_mosi <= 1'b1;
-            end else begin
-              sd_spi_bit <= sd_spi_bit - 3'd1;
-              sd_mosi <= sd_spi_tx[sd_spi_bit - 3'd1];
-            end
+      // SD SPI transfer sequencer (using SPI_Master).
+      case (sd_spi_state)
+        kSdSpiIdle: begin end
+        kSdSpiPulse: begin
+          if (sd_spi_tx_ready) begin
+            sd_spi_tx_dv <= 1'b1;  // one-cycle pulse
+            sd_spi_state <= kSdSpiWaitLow;
           end
         end
+        kSdSpiWaitLow: begin
+          if (!sd_spi_tx_ready) begin
+            sd_spi_state <= kSdSpiWaitHigh;
+          end
+        end
+        kSdSpiWaitHigh: begin
+          if (sd_spi_tx_ready && !sd_spi_tx_ready_d1) begin
+            sd_spi_rx <= sd_spi_rx_byte;
+            sd_spi_busy <= 1'b0;
+            sd_spi_state <= kSdSpiIdle;
+          end
+        end
+        default: begin
+          sd_spi_state <= kSdSpiIdle;
+        end
+      endcase
+
+      // UART: send pending byte when transmitter is ready.
+      if (uart_pending && uart_ready) begin
+        uart_valid <= 1'b1;
+        uart_pending <= 1'b0;
       end
 
       // Complete any pending RAM read (1-cycle latency).
       if (mem_ram_pending) begin
         mem_ready <= 1'b1;
         mem_ram_pending <= 1'b0;
+      end else if (mem_mmio_pending) begin
+        // Complete a pending MMIO read (1-cycle latency).
+        mem_ready <= 1'b1;
+        mem_mmio_pending <= 1'b0;
       end else if (mem_valid && !mem_ready) begin
         // RAM/ROM region.
         if (mem_ram_region) begin
@@ -308,17 +403,22 @@ module picorv32_soc #(
             mem_ram_pending <= 1'b1;
           end
         end
-        // MMIO: single debug register at 0x6000_0000.
+        // MMIO: debug register at 0x6000_0000.
         else if (mem_addr == kMmioRegAddr) begin
-          mem_ready <= 1'b1;
-          mmio_rdata <= mmio_reg;
           if (mem_wstrb != 4'b0000) begin
+            mem_ready <= 1'b1;
             dbg_mmio_write_seen <= 1'b1;
+            mmio_rdata <= mmio_reg;
           end
           if (mem_wstrb[0]) mmio_reg[ 7: 0] <= mem_wdata[ 7: 0];
           if (mem_wstrb[1]) mmio_reg[15: 8] <= mem_wdata[15: 8];
           if (mem_wstrb[2]) mmio_reg[23:16] <= mem_wdata[23:16];
           if (mem_wstrb[3]) mmio_reg[31:24] <= mem_wdata[31:24];
+          if (mem_wstrb == 4'b0000) begin
+            mmio_rdata <= mmio_reg;
+            mem_mmio_pending <= 1'b1;
+            mem_mmio_addr <= mem_addr;
+          end
         end
         // CHIP-8 memory loader window: 0x6200_0000 + byte offset.
         // Intended for firmware ROM loading while the CHIP-8 core is held in reset.
@@ -348,38 +448,67 @@ module picorv32_soc #(
         end
         // Buttons: read latched edge events (auto-clears on read).
         else if (mem_addr == kButtonsAddr) begin
-          mem_ready <= 1'b1;
-          mmio_rdata <= {22'd0, button_level, 6'd0, button_events_now};
+          if (mem_wstrb == 4'b0000) begin
+            mmio_rdata <= {22'd0, button_level, 6'd0, button_events_now};
+            mem_mmio_pending <= 1'b1;
+            mem_mmio_addr <= mem_addr;
+          end else begin
+            mem_ready <= 1'b1;
+          end
         end
         // SD SPI control (chip select).
         else if (mem_addr == kSdSpiCtrlAddr) begin
-          mem_ready <= 1'b1;
-          mmio_rdata <= {29'd0, sd_spi_busy, sd_miso, sd_cs_n};
           if (mem_wstrb != 4'b0000) begin
+            mem_ready <= 1'b1;
+            mmio_rdata <= {29'd0, sd_spi_busy, sd_miso, sd_cs_n};
             sd_cs_n <= mem_wdata[0];
+          end else begin
+            mmio_rdata <= {29'd0, sd_spi_busy, sd_miso, sd_cs_n};
+            mem_mmio_pending <= 1'b1;
+            mem_mmio_addr <= mem_addr;
           end
         end
         // SD SPI transfer (byte).
         else if (mem_addr == kSdSpiXferAddr) begin
-          mem_ready <= 1'b1;
-          mmio_rdata <= {sd_spi_busy, 23'd0, sd_spi_rx};
           if (!sd_spi_busy && (mem_wstrb != 4'b0000)) begin
+            mem_ready <= 1'b1;
+            mmio_rdata <= {sd_spi_busy, 23'd0, sd_spi_rx};
             sd_spi_busy <= 1'b1;
-            sd_spi_div_cnt <= kSdSpiHalfDiv;
-            sd_spi_tx <= mem_wdata[7:0];
-            sd_spi_rx_shift <= 8'h00;
-            sd_spi_bit <= 3'd7;
-            sd_clk <= 1'b0;
-            sd_mosi <= mem_wdata[7];
+            sd_spi_tx_byte <= mem_wdata[7:0];
+            sd_spi_state <= kSdSpiPulse;
+          end else if (mem_wstrb == 4'b0000) begin
+            mmio_rdata <= {sd_spi_busy, 23'd0, sd_spi_rx};
+            mem_mmio_pending <= 1'b1;
+            mem_mmio_addr <= mem_addr;
+          end else begin
+            mem_ready <= 1'b1;
+            mmio_rdata <= {sd_spi_busy, 23'd0, sd_spi_rx};
+          end
+        end
+        // UART TX.
+        else if (mem_addr == kUartTxAddr) begin
+          if (mem_wstrb != 4'b0000) begin
+            mem_ready <= 1'b1;
+            mmio_rdata <= {30'd0, uart_pending, uart_ready};
+            uart_data <= mem_wdata[7:0];
+            uart_pending <= 1'b1;
+          end else begin
+            mmio_rdata <= {30'd0, uart_pending, uart_ready};
+            mem_mmio_pending <= 1'b1;
+            mem_mmio_addr <= mem_addr;
           end
         end
         // UI control: clear tilemap (write) / read busy status.
         else if (mem_addr == kUiClearAddr) begin
-          mem_ready <= 1'b1;
-          mmio_rdata <= {31'd0, ui_clear_active};
           if (mem_wstrb != 4'b0000) begin
+            mem_ready <= 1'b1;
+            mmio_rdata <= {31'd0, ui_clear_active};
             ui_clear_active <= 1'b1;
             ui_clear_idx <= 12'd0;
+          end else begin
+            mmio_rdata <= {31'd0, ui_clear_active};
+            mem_mmio_pending <= 1'b1;
+            mem_mmio_addr <= mem_addr;
           end
         end
         // UI tilemap: 0x6100_0000 + idx*4, low 16 bits hold {attr,ch}.
@@ -396,7 +525,13 @@ module picorv32_soc #(
         end
         // Everything else: read as 0, ack immediately.
         else begin
-          mem_ready <= 1'b1;
+          if (mem_wstrb == 4'b0000) begin
+            mmio_rdata <= 32'h0000_0000;
+            mem_mmio_pending <= 1'b1;
+            mem_mmio_addr <= mem_addr;
+          end else begin
+            mem_ready <= 1'b1;
+          end
         end
       end
 

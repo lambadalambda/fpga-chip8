@@ -2,7 +2,12 @@
 
 #include "sd_card.h"
 #include "ff.h"
+#include "diskio.h"
 #include "string.h"
+
+#ifndef SD_UART_DEBUG
+#define SD_UART_DEBUG 0
+#endif
 
 static inline void mmio_write(uint32_t addr, uint32_t value) {
   *(volatile uint32_t*)addr = value;
@@ -114,10 +119,42 @@ static void draw_sd_row(uint32_t row, uint8_t sd_ok) {
   ui_write_str(6, row, sd_ok ? "OK" : "FAIL", 0);
 }
 
+#if SD_UART_DEBUG
+static const uint32_t kUartTx = 0x60000018u;  // UART TX: write byte, read bit0 ready
+
+static char hex_digit(uint8_t v) {
+  return (v < 10u) ? (char)('0' + v) : (char)('A' + (v - 10u));
+}
+
+static inline uint8_t uart_ready(void) {
+  return (uint8_t)(mmio_read(kUartTx) & 1u);
+}
+
+static void uart_putc(char c) {
+  while (!uart_ready()) {
+    // wait
+  }
+  mmio_write(kUartTx, (uint32_t)(uint8_t)c);
+}
+
+static void uart_puts(const char* s) {
+  for (uint32_t i = 0; s[i] != '\0'; ++i) uart_putc(s[i]);
+}
+
+static void uart_hex8(uint8_t v) {
+  uart_putc(hex_digit((uint8_t)(v >> 4)));
+  uart_putc(hex_digit((uint8_t)(v & 0x0Fu)));
+}
+#endif
+
 static void draw_fat_row(uint32_t row, uint8_t fat_ok) {
   ui_fill_row(row, 0);
   ui_write_str(2, row, "FAT:", 0);
-  ui_write_str(7, row, fat_ok ? "MOUNTED" : "NOT MOUNTED", 0);
+  if (fat_ok) {
+    ui_write_str(7, row, "MOUNTED", 0);
+  } else {
+    ui_write_str(7, row, "NOT MOUNTED", 0);
+  }
 }
 
 static void draw_status_row(uint32_t row, const char* msg) {
@@ -218,7 +255,8 @@ static void update_rom_scroll(uint32_t cursor) {
   }
 }
 
-static void draw_menu(uint32_t cursor, uint32_t selected_rom, uint8_t aspect_4_3, uint8_t sd_ok, uint8_t fat_ok) {
+static void draw_menu(uint32_t cursor, uint32_t selected_rom, uint8_t aspect_4_3,
+                      uint8_t sd_ok, uint8_t fat_ok) {
   ui_write_str(2, 2, "FPGA CHIP-8", 0);
   ui_write_str(2, 4, "ROM SELECT", 0);
 
@@ -410,14 +448,20 @@ int main(void) {
   uint8_t chip8_run = 0;
   uint8_t menu_visible = 1;
 
+#if SD_UART_DEBUG
+  uart_puts("\n--- FPGA CHIP-8 BOOT ---\n");
+#endif
+
   // Keep CHIP-8 held in reset until we've loaded a ROM (future: from SD).
   chip8_set_control_bits(aspect_4_3, selected_rom, chip8_run, menu_visible);
 
   draw_status_row(kStatusRow, "SD: INIT...");
-  sd_ok = (uint8_t)sd_card_init();
+  sd_ok = ((uint8_t)disk_initialize(0) == 0u);
 
   if (sd_ok) {
-    fat_ok = (f_mount(&g_fs, "0:", 1) == FR_OK);
+    FRESULT fr = f_mount(&g_fs, "0:", 1);
+    fat_ok = (fr == FR_OK);
+
     if (fat_ok) {
       draw_status_row(kStatusRow, "SCANNING ROMS...");
       (void)scan_roms();

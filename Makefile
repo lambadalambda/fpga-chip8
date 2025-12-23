@@ -35,7 +35,13 @@ SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
 SOC_FW_BIN ?= firmware/build/chip8_menu.bin
 SOC_FW_INIT_WORDS ?= soc/picorv32_fw_init_words.vh
 SOC_FW_INIT_DPB ?= soc/picorv32_fw_init_dpb.vh
-SOC_FW_DEPS := firmware/src/start.S firmware/src/main.c firmware/link.ld firmware/Makefile firmware/Dockerfile
+SOC_FW_DEPS := \
+  firmware/Makefile \
+  firmware/Dockerfile \
+  firmware/link.ld \
+  $(wildcard firmware/src/*) \
+  $(wildcard third_party/fatfs/source/*.c) \
+  $(wildcard third_party/fatfs/source/*.h)
 
 $(SOC_FW_BIN): $(SOC_FW_DEPS)
 	@$(MAKE) -C firmware || ( \
@@ -51,6 +57,8 @@ SDL_VERILOG_SOURCES := \
   $(PWD)/soc/ui_tile_ram.v \
   $(PWD)/soc/picorv32_mem.v \
   $(PWD)/soc/picorv32_soc.v \
+  $(PWD)/soc/spi_master.v \
+  $(PWD)/soc/uart_tx.v \
   $(PWD)/picorv32/picorv32.v
 
 SDL_VERILATOR_FLAGS := -DWITH_SOC -I$(PWD)/soc
@@ -117,7 +125,7 @@ NANO20K_SOC_FS := $(NANO20K_SOC_BUILD_DIR)/chip8_nano20k_soc.fs
 nano20k_soc: $(NANO20K_SOC_FS)
 
 $(NANO20K_SOC_FS): nano20k/build_soc.tcl nano20k/src/chip8_soc_hdmi_top.v \
-	src/cpu.v src/display.v src/memory.v soc/picorv32_mem.v soc/picorv32_soc.v soc/ui_tile_ram.v soc/ui_font8x8.v picorv32/picorv32.v $(SOC_FW_INIT_DPB) \
+	src/cpu.v src/display.v src/memory.v soc/picorv32_mem.v soc/picorv32_soc.v soc/spi_master.v soc/uart_tx.v soc/ui_tile_ram.v soc/ui_font8x8.v picorv32/picorv32.v $(SOC_FW_INIT_WORDS) \
 	nano20k/src/chip8_soc_hdmi.cst hdmi_example/src/nano_20k_video.sdc \
 	nano20k/src/tmds_channel.v nano20k/src/dvi_tx_open.v hdmi_example/src/gowin_rpll/TMDS_rPLL.v \
 	hdmi_example/src/testpattern.v hdmi_example/src/key_led_ctrl.v
