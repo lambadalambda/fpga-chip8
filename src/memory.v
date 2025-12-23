@@ -11,96 +11,16 @@ module chip8_memory #(
 );
 
   // NOTE: This RAM is declared at module scope so cocotb tests can preload ROMs
-  // via `dut.u_mem.ram[...]` regardless of how we implement the storage.
+  // via `dut.u_mem.ram[...]`.
   //
-  // When USE_DPB!=0 (FPGA synthesis), the DPB-backed branch does not use this
-  // array and the synthesis tool should optimize it away.
+  // For FPGA builds we rely on inferred block RAM rather than explicitly
+  // instantiating DPB primitives. This keeps byte stores simple and avoids
+  // read-modify-write hazards.
+`ifdef VERILATOR
   reg [7:0] ram [0:4095] /* verilator public_flat_rw */;
-
-generate
-  if (USE_DPB != 0) begin : gen_dpb
-    // Synthesis-friendly implementation:
-    // 4096x8 as 2048x16, implemented with 2 banks of 1024x16 DPB.
-    // We store two bytes per word and do byte writes via read-modify-write.
-    wire gnd = 1'b0;
-    wire vcc = 1'b1;
-    wire bank = addr[11];
-    wire [9:0] a = addr[10:1];
-    wire byte_sel = addr[0];
-
-    wire we0 = we && (bank == 1'b0);
-    wire we1 = we && (bank == 1'b1);
-
-    wire [15:0] dob0;
-    wire [15:0] dob1;
-    wire [15:0] dob_sel = bank ? dob1 : dob0;
-    wire [15:0] write_word = byte_sel ? {din, dob_sel[7:0]} : {dob_sel[15:8], din};
-    wire [7:0] read_byte = byte_sel ? dob_sel[15:8] : dob_sel[7:0];
-
-    DPB u_dpb0 (
-      .DOB(dob0),
-      .DIA(write_word),
-      .DIB({16{gnd}}),
-      // NOTE: For 1024x16 mode, the low bits must be set to 2'b11 (Apicula's
-      // DPB16 examples). This makes the INIT mapping and addressing line up.
-      .ADA({a, gnd, gnd, vcc, vcc}),
-      .ADB({a, gnd, gnd, vcc, vcc}),
-      .CLKA(clk),
-      .CLKB(clk),
-      .OCEA(gnd),
-      .OCEB(gnd),
-      .CEA(we0),
-      .CEB(vcc),
-      .WREA(vcc),
-      .WREB(gnd),
-      .BLKSELA(3'b000),
-      .BLKSELB(3'b000),
-      .RESETA(gnd),
-      .RESETB(gnd)
-    );
-    defparam u_dpb0.READ_MODE0 = 1'b0;
-    defparam u_dpb0.READ_MODE1 = 1'b0;
-    defparam u_dpb0.WRITE_MODE0 = 2'b01;
-    defparam u_dpb0.WRITE_MODE1 = 2'b01;
-    defparam u_dpb0.BIT_WIDTH_0 = 16;
-    defparam u_dpb0.BIT_WIDTH_1 = 16;
-    defparam u_dpb0.BLK_SEL_0 = 3'b000;
-    defparam u_dpb0.BLK_SEL_1 = 3'b000;
-    defparam u_dpb0.RESET_MODE = "SYNC";
-
-    DPB u_dpb1 (
-      .DOB(dob1),
-      .DIA(write_word),
-      .DIB({16{gnd}}),
-      .ADA({a, gnd, gnd, vcc, vcc}),
-      .ADB({a, gnd, gnd, vcc, vcc}),
-      .CLKA(clk),
-      .CLKB(clk),
-      .OCEA(gnd),
-      .OCEB(gnd),
-      .CEA(we1),
-      .CEB(vcc),
-      .WREA(vcc),
-      .WREB(gnd),
-      .BLKSELA(3'b000),
-      .BLKSELB(3'b000),
-      .RESETA(gnd),
-      .RESETB(gnd)
-    );
-    defparam u_dpb1.READ_MODE0 = 1'b0;
-    defparam u_dpb1.READ_MODE1 = 1'b0;
-    defparam u_dpb1.WRITE_MODE0 = 2'b01;
-    defparam u_dpb1.WRITE_MODE1 = 2'b01;
-    defparam u_dpb1.BIT_WIDTH_0 = 16;
-    defparam u_dpb1.BIT_WIDTH_1 = 16;
-    defparam u_dpb1.BLK_SEL_0 = 3'b000;
-    defparam u_dpb1.BLK_SEL_1 = 3'b000;
-    defparam u_dpb1.RESET_MODE = "SYNC";
-
-    always @(posedge clk) begin
-      dout <= read_byte;
-    end
-  end else begin : gen_sim
+`else
+  (* ram_style = "block" *) reg [7:0] ram [0:4095];
+`endif
   // ------------------------------------------------------------
   // CHIP-8 fontset
   //
@@ -250,11 +170,9 @@ generate
 
   always @(posedge clk) begin
     dout <= ram[addr];
-    if(we)
+    if (we) begin
       ram[addr] <= din;
+    end
   end
-
-  end
-endgenerate
 
 endmodule
